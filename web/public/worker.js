@@ -103,6 +103,15 @@ self.onmessage = async (event) => {
       return;
     }
 
+    if (action === "swapSlots") {
+      const { leftSlot = "primary", rightSlot = "compare" } = payload || {};
+      const bridge = py.globals.get("web_bridge");
+      const rawJson = bridge.swap_loaded_slots(leftSlot, rightSlot);
+      const data = JSON.parse(rawJson);
+      self.postMessage({ id, ok: true, data });
+      return;
+    }
+
     throw new Error(`Unknown worker action: ${action}`);
   } catch (err) {
     self.postMessage({

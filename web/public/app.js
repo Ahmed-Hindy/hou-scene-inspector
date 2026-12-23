@@ -12,6 +12,12 @@ const state = {
   selectedRecordName: null,
   compareScene: null,
   diffResult: null,
+  diffMode: "scene",
+  diffFilter: "all",
+  diffSelectedNode: null,
+  diffSelectedRecord: null,
+  diffShowUnchangedParms: false,
+  diffGraphNetwork: null,
   graphTransform: { x: 40, y: 40, scale: 1 },
   lastLayout: new Map(),
   isDraggingGraph: false,
@@ -67,8 +73,14 @@ const els = {
   recordViewerBody: document.getElementById("record-viewer-body"),
   diffLeftName: document.getElementById("diff-left-name"),
   diffRightName: document.getElementById("diff-right-name"),
+  btnSwapDiff: document.getElementById("btn-swap-diff"),
   btnLoadCompare: document.getElementById("btn-load-compare"),
   compareSampleSelect: document.getElementById("compare-sample-select"),
+  diffControlsBar: document.getElementById("diff-controls-bar"),
+  diffFilterChips: document.getElementById("diff-filter-chips"),
+  diffNoiseWrap: document.getElementById("diff-noise-wrap"),
+  diffHideNoise: document.getElementById("diff-hide-noise"),
+  diffSearch: document.getElementById("diff-search"),
   diffContent: document.getElementById("diff-content"),
   dropOverlay: document.getElementById("drop-overlay"),
   toast: document.getElementById("toast"),
@@ -1073,99 +1085,498 @@ async function runDiff() {
     const diff = await callWorker("diffScenes", { leftSlot: "primary", rightSlot: "compare" });
     if (diff.error) throw new Error(diff.error);
     state.diffResult = diff;
+    state.diffSelectedNode = null;
+    state.diffSelectedRecord = null;
+    state.diffGraphNetwork = null;
+    els.btnSwapDiff.disabled = false;
+    els.diffControlsBar.classList.remove("hidden");
+    els.diffLeftName.textContent = diff.left_filename || els.diffLeftName.textContent;
+    els.diffRightName.textContent = diff.right_filename || els.diffRightName.textContent;
     renderDiff();
   } catch (err) {
     showToast(`Diff failed: ${err.message}`, true);
   }
 }
 
-function formatUnifiedDiff(text) {
-  return text
-    .split("\n")
-    .map((line) => {
-      const esc = escapeHtml(line);
-      if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="dl-add">${esc}</span>`;
-      if (line.startsWith("-") && !line.startsWith("---")) return `<span class="dl-del">${esc}</span>`;
-      if (line.startsWith("@@")) return `<span class="dl-hunk">${esc}</span>`;
-      return esc;
-    })
-    .join("\n");
+function allChangedDiffNodes(d) {
+  return [...d.nodes.modified, ...d.nodes.added, ...d.nodes.removed];
 }
 
-function renderDiff() {
+function renderDiffControls() {
   const d = state.diffResult;
   if (!d) return;
 
-  const nodeRows = [
-    ...d.nodes.added.map(
-      (n) => `<div class="diff-row"><span class="tag tag-add">+</span><span>${escapeHtml(n.path)}</span><span style="color:var(--hou-text-muted)">${escapeHtml(n.node_type)}</span></div>`
-    ),
-    ...d.nodes.removed.map(
-      (n) => `<div class="diff-row"><span class="tag tag-del">−</span><span>${escapeHtml(n.path)}</span><span style="color:var(--hou-text-muted)">${escapeHtml(n.node_type)}</span></div>`
-    ),
-    ...d.nodes.modified.map(
-      (n) => `
-      <details class="diff-details" open>
-        <summary>
-          <span class="tag tag-accent">~</span>
-          <span>${escapeHtml(n.path)}</span>
-          <span style="color:var(--hou-text-muted)">${n.changes.length} change(s)</span>
-        </summary>
-        <div class="parm-form" style="padding:8px 12px">
-          ${n.changes
-            .map(
-              (c) => `
-            <div class="parm-item">
-              <div class="parm-label">${escapeHtml(c.name)}</div>
-              <div class="parm-fields">
-                <div class="parm-box"><span class="dl-del">${escapeHtml(formatParmValue(c.left))}</span> → <span class="dl-add">${escapeHtml(formatParmValue(c.right))}</span></div>
-              </div>
-            </div>
-          `
-            )
-            .join("")}
-        </div>
-      </details>
-    `
-    ),
-  ].join("");
+  document.querySelectorAll(".diff-mode-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.diffMode === state.diffMode);
+  });
 
-  const recRows = d.records.changed
-    .map(
-      (r) => `
-      <details class="diff-details">
-        <summary>
-          <span>${escapeHtml(r.name)}</span>
-          <span style="color:var(--hou-text-muted)">${formatBytes(r.left_size)} → ${formatBytes(r.right_size)} (${r.size_delta >= 0 ? "+" : ""}${r.size_delta} B)</span>
-        </summary>
-        ${
-          r.unified_diff
-            ? `<pre class="diff-pre">${formatUnifiedDiff(r.unified_diff)}</pre>`
-            : `<div class="empty-msg" style="padding:8px 12px">Binary payload changed (${escapeHtml(r.left_classification)} → ${escapeHtml(r.right_classification)}).</div>`
+  els.diffNoiseWrap.classList.toggle("hidden", state.diffMode !== "cpio");
+  els.diffFilterChips.classList.toggle("hidden", state.diffMode !== "scene");
+
+  if (state.diffMode === "scene") {
+    const total = d.nodes.added.length + d.nodes.removed.length + d.nodes.modified.length;
+    const chips = [
+      ["all", `All (${total})`],
+      ["modified", `~ Mod (${d.nodes.modified.length})`],
+      ["added", `+ Add (${d.nodes.added.length})`],
+      ["removed", `− Del (${d.nodes.removed.length})`],
+    ];
+    els.diffFilterChips.innerHTML = chips
+      .map(
+        ([id, label]) =>
+          `<button type="button" class="diff-chip ${state.diffFilter === id ? "active" : ""}" data-diff-filter="${id}">${escapeHtml(label)}</button>`
+      )
+      .join("");
+  }
+}
+
+function renderValueCell(val, otherVal, side) {
+  if (val === undefined || val === null) {
+    return `<span style="color:var(--hou-text-muted)">—</span>`;
+  }
+  if (Array.isArray(val) && Array.isArray(otherVal) && val.length === otherVal.length && val.length <= 4) {
+    const cls = side === "left" ? "changed-del" : "changed-add";
+    return `<span class="sbs-tuple">${val
+      .map((v, i) => {
+        const diff = JSON.stringify(v) !== JSON.stringify(otherVal[i]);
+        return `<span class="sbs-comp ${diff ? cls : ""}">${escapeHtml(formatScalar(v))}</span>`;
+      })
+      .join("")}</span>`;
+  }
+  return escapeHtml(formatParmValue(val));
+}
+
+function renderSceneDiffView() {
+  const d = state.diffResult;
+  const query = els.diffSearch.value.trim().toLowerCase();
+
+  let list = allChangedDiffNodes(d);
+  if (state.diffFilter !== "all") {
+    list = list.filter((n) => n.status === state.diffFilter);
+  }
+  if (query) {
+    list = list.filter(
+      (n) =>
+        n.path.toLowerCase().includes(query) ||
+        (n.node_type || "").toLowerCase().includes(query)
+    );
+  }
+
+  if (!list.some((n) => n.path === state.diffSelectedNode)) {
+    state.diffSelectedNode = list[0]?.path || null;
+  }
+
+  // Group left tree by parent network
+  const groups = new Map();
+  for (const n of list) {
+    const parent = n.parent || "/";
+    const arr = groups.get(parent) || [];
+    arr.push(n);
+    groups.set(parent, arr);
+  }
+
+  const listHtml = list.length
+    ? [...groups.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(
+          ([parent, nodes]) => `
+          <div class="diff-group-hdr">${escapeHtml(parent)}</div>
+          ${nodes
+            .map((n) => {
+              const badgeCls =
+                n.status === "added"
+                  ? "diff-badge-add"
+                  : n.status === "removed"
+                    ? "diff-badge-del"
+                    : "diff-badge-mod";
+              const letter = n.status === "added" ? "A" : n.status === "removed" ? "D" : "M";
+              const sel = n.path === state.diffSelectedNode ? "selected" : "";
+              const count = n.change_count ? `<span style="margin-left:auto;color:var(--hou-text-muted)">${n.change_count}</span>` : `<span style="margin-left:auto;color:var(--hou-text-muted)">${escapeHtml(n.node_type || "")}</span>`;
+              return `
+                <button type="button" class="diff-node-item ${sel}" data-diff-node="${escapeHtml(n.path)}">
+                  <span class="diff-badge ${badgeCls}">${letter}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(n.name)}</span>
+                  ${count}
+                </button>
+              `;
+            })
+            .join("")}
+        `
+        )
+        .join("")
+    : `<div class="empty-msg">No node changes match this filter.</div>`;
+
+  const selected = list.find((n) => n.path === state.diffSelectedNode);
+  let detailHtml = `<div class="empty-msg">Select a changed node on the left to inspect its side-by-side diff.</div>`;
+
+  if (selected) {
+    const statusLabel =
+      selected.status === "added"
+        ? `<span class="tag tag-add">Added in B</span>`
+        : selected.status === "removed"
+          ? `<span class="tag tag-del">Removed from A</span>`
+          : `<span class="tag tag-accent">Modified (${selected.change_count})</span>`;
+
+    const sections = [];
+
+    if (selected.status === "modified") {
+      // Flags & Wiring
+      const fwRows = [];
+      for (const f of selected.flag_changes || []) {
+        fwRows.push(
+          `<tr><td>flag: ${escapeHtml(f.flag)}</td><td class="sbs-cell-del">${f.left ? "on" : "off"}</td><td class="sbs-cell-add">${f.right ? "on" : "off"}</td></tr>`
+        );
+      }
+      for (const w of selected.wire_changes || []) {
+        if (w.kind === "added") {
+          fwRows.push(
+            `<tr><td>input[${w.input_index}]</td><td style="color:var(--hou-text-muted)">—</td><td class="sbs-cell-add">+ ${escapeHtml(w.source)}</td></tr>`
+          );
+        } else {
+          fwRows.push(
+            `<tr><td>input[${w.input_index}]</td><td class="sbs-cell-del">− ${escapeHtml(w.source)}</td><td style="color:var(--hou-text-muted)">—</td></tr>`
+          );
         }
-      </details>
-    `
-    )
+      }
+      if (fwRows.length) {
+        sections.push(`
+          <div>
+            <div class="diff-sub-title">Flags &amp; Wiring</div>
+            <table class="sbs-table">
+              <thead><tr><th style="width:28%">Property</th><th style="width:36%">File A</th><th style="width:36%">File B</th></tr></thead>
+              <tbody>${fwRows.join("")}</tbody>
+            </table>
+          </div>
+        `);
+      }
+
+      // Channels / Expressions
+      if ((selected.channel_changes || []).length) {
+        const chRows = selected.channel_changes
+          .map((c) => {
+            const lText = c.left ? `${(c.left.expressions || []).join("; ") || `${c.left.segments} seg(s)`}` : "—";
+            const rText = c.right ? `${(c.right.expressions || []).join("; ") || `${c.right.segments} seg(s)`}` : "—";
+            return `<tr><td>${escapeHtml(c.name)}</td><td class="sbs-cell-del">${escapeHtml(lText)}</td><td class="sbs-cell-add">${escapeHtml(rText)}</td></tr>`;
+          })
+          .join("");
+        sections.push(`
+          <div>
+            <div class="diff-sub-title">Channels &amp; Expressions</div>
+            <table class="sbs-table">
+              <thead><tr><th style="width:28%">Channel</th><th style="width:36%">File A</th><th style="width:36%">File B</th></tr></thead>
+              <tbody>${chRows}</tbody>
+            </table>
+          </div>
+        `);
+      }
+
+      // Parameters
+      const parmRows = (selected.parm_changes || []).map(
+        (p) => `
+        <tr>
+          <td>${escapeHtml(p.name)}</td>
+          <td class="sbs-cell-del">${renderValueCell(p.left, p.right, "left")}</td>
+          <td class="sbs-cell-add">${renderValueCell(p.right, p.left, "right")}</td>
+        </tr>
+      `
+      );
+      if (state.diffShowUnchangedParms) {
+        for (const u of selected.unchanged_parms || []) {
+          const val = escapeHtml(formatParmValue(u.value));
+          parmRows.push(
+            `<tr style="opacity:0.55"><td>${escapeHtml(u.name)}</td><td>${val}</td><td>${val}</td></tr>`
+          );
+        }
+      }
+      const unchCount = (selected.unchanged_parms || []).length;
+      sections.push(`
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px">
+            <span class="diff-sub-title" style="margin:0">Parameters (${(selected.parm_changes || []).length} changed)</span>
+            ${unchCount ? `<button type="button" class="hou-btn-sm" id="btn-toggle-unchanged-parms">${state.diffShowUnchangedParms ? "Hide" : "Show"} ${unchCount} unchanged</button>` : ""}
+          </div>
+          ${
+            parmRows.length
+              ? `<table class="sbs-table">
+                  <thead><tr><th style="width:28%">Parameter</th><th style="width:36%">File A</th><th style="width:36%">File B</th></tr></thead>
+                  <tbody>${parmRows.join("")}</tbody>
+                </table>`
+              : `<div class="empty-msg" style="padding:8px">No parameter differences on this node.</div>`
+          }
+        </div>
+      `);
+    } else {
+      // Added or Removed node: show its parameters on the relevant side
+      const entries = Object.entries(selected.parms || {});
+      const isAdd = selected.status === "added";
+      sections.push(`
+        <div>
+          <div class="diff-sub-title">Parameters (${entries.length})</div>
+          ${
+            entries.length
+              ? `<table class="sbs-table">
+                  <thead><tr><th style="width:28%">Parameter</th><th style="width:36%">File A</th><th style="width:36%">File B</th></tr></thead>
+                  <tbody>${entries
+                    .map(
+                      ([k, v]) => `
+                    <tr>
+                      <td>${escapeHtml(k)}</td>
+                      <td class="${isAdd ? "" : "sbs-cell-del"}">${isAdd ? "—" : escapeHtml(formatParmValue(v))}</td>
+                      <td class="${isAdd ? "sbs-cell-add" : ""}">${isAdd ? escapeHtml(formatParmValue(v)) : "—"}</td>
+                    </tr>
+                  `
+                    )
+                    .join("")}</tbody>
+                </table>`
+              : `<div class="empty-msg" style="padding:8px">No authored parameters.</div>`
+          }
+        </div>
+      `);
+    }
+
+    detailHtml = `
+      <div class="diff-detail-head">
+        <div>
+          <span class="mono" style="font-weight:600">${escapeHtml(selected.path)}</span>
+          <span class="mono" style="color:var(--hou-text-dim);margin-left:8px">${escapeHtml(selected.node_type || "")}</span>
+        </div>
+        ${statusLabel}
+      </div>
+      <div class="diff-detail-body">${sections.join("")}</div>
+    `;
+  }
+
+  els.diffContent.innerHTML = `
+    <div class="diff-master-detail">
+      <div class="diff-list-pane">${listHtml}</div>
+      <div class="diff-detail-pane">${detailHtml}</div>
+    </div>
+  `;
+}
+
+function renderGraphDiffView() {
+  const d = state.diffResult;
+  const allNodes = [...d.nodes.added, ...d.nodes.removed, ...d.nodes.modified, ...d.nodes.unchanged];
+  const networks = [...new Set(allNodes.map((n) => n.parent || "/"))].sort();
+
+  if (!state.diffGraphNetwork || !networks.includes(state.diffGraphNetwork)) {
+    // Prefer a network that actually has changes
+    const changedNet = allChangedDiffNodes(d)[0]?.parent;
+    state.diffGraphNetwork = changedNet || networks[0] || "/obj";
+  }
+
+  const netNodes = allNodes.filter((n) => (n.parent || "/") === state.diffGraphNetwork);
+  const TILE_W = 96;
+  const TILE_H = 26;
+  const SCALE_X = 118;
+  const SCALE_Y = 92;
+
+  const layout = new Map();
+  let fb = 0;
+  for (const n of netNodes) {
+    let gx, gy;
+    if (Array.isArray(n.position) && n.position.length >= 2) {
+      gx = n.position[0] * SCALE_X;
+      gy = -n.position[1] * SCALE_Y;
+    } else {
+      gx = (fb % 3) * (TILE_W + 115);
+      gy = Math.floor(fb / 3) * (TILE_H + 64);
+      fb++;
+    }
+    layout.set(n.path, { x: gx, y: gy, node: n });
+  }
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const { x, y } of layout.values()) {
+    minX = Math.min(minX, x - 20);
+    minY = Math.min(minY, y - 20);
+    maxX = Math.max(maxX, x + TILE_W + 100);
+    maxY = Math.max(maxY, y + TILE_H + 30);
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0; minY = 0; maxX = 400; maxY = 260;
+  }
+  const vbW = Math.max(maxX - minX, 320);
+  const vbH = Math.max(maxY - minY, 220);
+
+  const edgeSvg = (d.edges || [])
+    .filter((e) => layout.has(e.source_path) && layout.has(e.destination_path))
+    .map((e) => {
+      const s = layout.get(e.source_path);
+      const t = layout.get(e.destination_path);
+      const x1 = s.x + TILE_W / 2;
+      const y1 = s.y + TILE_H + 4;
+      const x2 = t.x + TILE_W / 2;
+      const y2 = t.y - 4;
+      const midY = (y1 + y2) / 2;
+      const cls =
+        e.status === "added"
+          ? "diff-wire-add"
+          : e.status === "removed"
+            ? "diff-wire-del"
+            : "diff-wire-same";
+      return `<path class="${cls}" d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" />`;
+    })
+    .join("");
+
+  const nodeSvg = netNodes
+    .map((n) => {
+      const { x, y } = layout.get(n.path);
+      const st = houdiniNodeStyle(n.node_type);
+      const outlineCls =
+        n.status === "added"
+          ? "diff-node-add"
+          : n.status === "removed"
+            ? "diff-node-del"
+            : n.status === "modified"
+              ? "diff-node-mod"
+              : "";
+      const dimCls = n.status === "unchanged" ? "diff-node-same" : "";
+      const badge =
+        n.status === "added" ? "+ " : n.status === "removed" ? "− " : n.status === "modified" ? "~ " : "";
+      return `
+        <g class="hou-node ${dimCls}" data-graph-diff-node="${escapeHtml(n.path)}" transform="translate(${x}, ${y})">
+          <rect width="${TILE_W}" height="${TILE_H}" rx="2" fill="${st.fill}" class="${outlineCls}" />
+          <text x="${TILE_W / 2}" y="16.5" class="hou-node-glyph">${escapeHtml(st.glyph)}</text>
+          <text x="${TILE_W + 9}" y="12" class="hou-node-label">${escapeHtml(badge + n.name)}</text>
+          <text x="${TILE_W + 9}" y="23" class="hou-node-sub">${escapeHtml(n.node_type || "")}</text>
+        </g>
+      `;
+    })
     .join("");
 
   els.diffContent.innerHTML = `
-    <div class="diff-summary-strip">
-      <span class="dl-add">+${d.nodes.added.length} nodes</span>
-      <span class="dl-del">−${d.nodes.removed.length} nodes</span>
-      <span style="color:var(--hou-yellow)">~${d.nodes.modified.length} modified</span>
-      <span style="color:var(--hou-border)">|</span>
-      <span>${d.records.changed.length} changed records</span>
-      <span class="dl-add">+${d.records.added.length}</span>
-      <span class="dl-del">−${d.records.removed.length}</span>
-      <span style="color:var(--hou-text-muted)">${d.records.unchanged_count} unchanged</span>
+    <div class="graph-diff-wrap">
+      <div class="graph-diff-bar">
+        <div class="bar-controls">
+          <span class="menu-label">Network:</span>
+          <select id="diff-graph-net-select" class="hou-select compact">
+            ${networks.map((net) => `<option value="${escapeHtml(net)}" ${net === state.diffGraphNetwork ? "selected" : ""}>${escapeHtml(net)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="graph-diff-legend">
+          <span class="dl-add">■ Added</span>
+          <span class="dl-del">┄ Removed</span>
+          <span style="color:var(--hou-yellow)">■ Modified</span>
+          <span>Click a changed node to inspect</span>
+        </div>
+      </div>
+      <div class="graph-diff-canvas">
+        <svg class="network-svg" viewBox="${minX} ${minY} ${vbW} ${vbH}" xmlns="http://www.w3.org/2000/svg">
+          <g>${edgeSvg}</g>
+          <g>${nodeSvg}</g>
+        </svg>
+      </div>
     </div>
-
-    <div class="diff-section-head">Nodes &amp; Parameters</div>
-    ${nodeRows || `<div class="empty-msg">No node or parameter differences.</div>`}
-
-    <div class="diff-section-head">Changed CPIO Records (${d.records.changed.length})</div>
-    ${recRows || `<div class="empty-msg">No modified shared CPIO records.</div>`}
   `;
+}
+
+function renderCpioDiffView() {
+  const d = state.diffResult;
+  const hideNoise = els.diffHideNoise.checked;
+  const query = els.diffSearch.value.trim().toLowerCase();
+
+  let records = d.records.changed || [];
+  const noiseCount = records.filter((r) => r.is_noise).length;
+  if (hideNoise) records = records.filter((r) => !r.is_noise);
+  if (query) records = records.filter((r) => r.name.toLowerCase().includes(query));
+
+  if (!records.some((r) => r.name === state.diffSelectedRecord)) {
+    state.diffSelectedRecord = records[0]?.name || null;
+  }
+
+  const listHtml = `
+    ${hideNoise && noiseCount ? `<div class="diff-group-hdr">${noiseCount} save-noise record(s) hidden</div>` : ""}
+    ${
+      records.length
+        ? records
+            .map((r) => {
+              const sel = r.name === state.diffSelectedRecord ? "selected" : "";
+              const delta = `${r.size_delta >= 0 ? "+" : ""}${r.size_delta} B`;
+              return `
+                <button type="button" class="diff-node-item ${sel}" data-diff-rec="${escapeHtml(r.name)}">
+                  <span class="diff-badge diff-badge-mod">M</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.name)}</span>
+                  <span style="margin-left:auto;color:var(--hou-text-muted)">${delta}</span>
+                </button>
+              `;
+            })
+            .join("")
+        : `<div class="empty-msg">No non-noise shared CPIO records changed.</div>`
+    }
+    ${
+      (d.records.added || []).length
+        ? `<div class="diff-group-hdr">Added Records (${d.records.added.length})</div>` +
+          d.records.added
+            .slice(0, 40)
+            .map((name) => `<div class="diff-node-item"><span class="diff-badge diff-badge-add">A</span><span>${escapeHtml(name)}</span></div>`)
+            .join("")
+        : ""
+    }
+    ${
+      (d.records.removed || []).length
+        ? `<div class="diff-group-hdr">Removed Records (${d.records.removed.length})</div>` +
+          d.records.removed
+            .slice(0, 40)
+            .map((name) => `<div class="diff-node-item"><span class="diff-badge diff-badge-del">D</span><span>${escapeHtml(name)}</span></div>`)
+            .join("")
+        : ""
+    }
+  `;
+
+  const rec = records.find((r) => r.name === state.diffSelectedRecord);
+  let detailHtml = `<div class="empty-msg">Select a modified CPIO record to view its side-by-side diff.</div>`;
+  if (rec) {
+    if (rec.side_by_side && rec.side_by_side.length) {
+      const rowsHtml = rec.side_by_side
+        .map((row) => {
+          if (row.kind === "skip") {
+            return `<tr class="sbs-row-skip"><td colspan="4">${escapeHtml(row.left)}</td></tr>`;
+          }
+          return `
+            <tr class="sbs-row-${row.kind}">
+              <td class="sbs-lno">${row.left_no ?? ""}</td>
+              <td style="width:48%">${escapeHtml(row.left)}</td>
+              <td class="sbs-lno">${row.right_no ?? ""}</td>
+              <td style="width:48%">${escapeHtml(row.right)}</td>
+            </tr>
+          `;
+        })
+        .join("");
+      detailHtml = `
+        <div class="diff-detail-head">
+          <span class="mono" style="font-weight:600">${escapeHtml(rec.name)}</span>
+          <span class="mono" style="color:var(--hou-text-dim)">${formatBytes(rec.left_size)} → ${formatBytes(rec.right_size)}</span>
+        </div>
+        <div class="pane-scroll">
+          <table class="sbs-code-table"><tbody>${rowsHtml}</tbody></table>
+        </div>
+      `;
+    } else {
+      detailHtml = `
+        <div class="diff-detail-head">
+          <span class="mono" style="font-weight:600">${escapeHtml(rec.name)}</span>
+          <span class="mono" style="color:var(--hou-text-dim)">${formatBytes(rec.left_size)} → ${formatBytes(rec.right_size)}</span>
+        </div>
+        <div class="empty-msg">Binary payload changed (${escapeHtml(rec.left_classification)} → ${escapeHtml(rec.right_classification)}).</div>
+      `;
+    }
+  }
+
+  els.diffContent.innerHTML = `
+    <div class="diff-master-detail">
+      <div class="diff-list-pane">${listHtml}</div>
+      <div class="diff-detail-pane">${detailHtml}</div>
+    </div>
+  `;
+}
+
+function renderDiff() {
+  if (!state.diffResult) return;
+  renderDiffControls();
+  if (state.diffMode === "scene") renderSceneDiffView();
+  else if (state.diffMode === "graph") renderGraphDiffView();
+  else renderCpioDiffView();
 }
 
 function switchTab(tabName) {
@@ -1306,6 +1717,75 @@ function bindEvents() {
     const opt = e.target.selectedOptions?.[0];
     if (!opt || !opt.value) return;
     await loadSample("compare", opt.value, opt.dataset.filename);
+  });
+
+  // Swap A <-> B in Diff view
+  els.btnSwapDiff.addEventListener("click", async () => {
+    try {
+      const res = await callWorker("swapSlots", { leftSlot: "primary", rightSlot: "compare" });
+      if (res.error) throw new Error(res.error);
+      els.compareSampleSelect.value = "";
+      await runDiff();
+      showToast("Swapped A ⇄ B");
+    } catch (err) {
+      showToast(`Swap failed: ${err.message}`, true);
+    }
+  });
+
+  // Diff mode tabs, filter chips, noise toggle, search, and delegated clicks
+  document.querySelectorAll(".diff-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.diffMode = btn.dataset.diffMode;
+      renderDiff();
+    });
+  });
+
+  els.diffFilterChips.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-diff-filter]");
+    if (!chip) return;
+    state.diffFilter = chip.dataset.diffFilter;
+    renderDiff();
+  });
+
+  els.diffHideNoise.addEventListener("change", renderDiff);
+  els.diffSearch.addEventListener("input", renderDiff);
+
+  els.diffContent.addEventListener("click", (e) => {
+    const nodeBtn = e.target.closest("[data-diff-node]");
+    if (nodeBtn) {
+      state.diffSelectedNode = nodeBtn.dataset.diffNode;
+      renderSceneDiffView();
+      return;
+    }
+    const recBtn = e.target.closest("[data-diff-rec]");
+    if (recBtn) {
+      state.diffSelectedRecord = recBtn.dataset.diffRec;
+      renderCpioDiffView();
+      return;
+    }
+    if (e.target.closest("#btn-toggle-unchanged-parms")) {
+      state.diffShowUnchangedParms = !state.diffShowUnchangedParms;
+      renderSceneDiffView();
+      return;
+    }
+    const graphNode = e.target.closest("[data-graph-diff-node]");
+    if (graphNode) {
+      const path = graphNode.dataset.graphDiffNode;
+      const changed = allChangedDiffNodes(state.diffResult || { nodes: { added: [], removed: [], modified: [] } });
+      if (changed.some((n) => n.path === path)) {
+        state.diffMode = "scene";
+        state.diffFilter = "all";
+        state.diffSelectedNode = path;
+        renderDiff();
+      }
+    }
+  });
+
+  els.diffContent.addEventListener("change", (e) => {
+    if (e.target.id === "diff-graph-net-select") {
+      state.diffGraphNetwork = e.target.value;
+      renderGraphDiffView();
+    }
   });
 
   els.btnExportJson.addEventListener("click", () => {

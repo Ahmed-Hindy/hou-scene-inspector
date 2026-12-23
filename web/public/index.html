@@ -176,13 +176,13 @@
 
       <!-- TAB 5: Diff -->
       <div id="tab-diff" class="tab-panel">
-        <div class="hou-subbar">
+        <div class="hou-subbar diff-top-bar">
           <div class="diff-pair">
             <span class="diff-tag">A</span>
             <span id="diff-left-name" class="mono">—</span>
-            <span class="diff-sep">vs</span>
+            <button type="button" class="hou-btn-sm" id="btn-swap-diff" title="Swap A and B" disabled>⇄</button>
             <span class="diff-tag">B</span>
-            <span id="diff-right-name" class="mono">None</span>
+            <span id="diff-right-name" class="mono diff-drop-target" title="Drop a .hip file here to compare">None (drop .hip)</span>
           </div>
           <div class="bar-controls">
             <input type="file" id="compare-file-input" accept=".hip,.hipnc,.hiplc" hidden />
@@ -192,8 +192,25 @@
             </select>
           </div>
         </div>
+
+        <div id="diff-controls-bar" class="hou-subbar diff-controls-bar hidden">
+          <div class="diff-mode-group" role="tablist" aria-label="Diff view mode">
+            <button type="button" class="hou-btn-sm diff-mode-btn active" data-diff-mode="scene">Scene Diff</button>
+            <button type="button" class="hou-btn-sm diff-mode-btn" data-diff-mode="graph">Graph Diff</button>
+            <button type="button" class="hou-btn-sm diff-mode-btn" data-diff-mode="cpio">Raw CPIO</button>
+          </div>
+          <div id="diff-filter-chips" class="diff-filter-chips"></div>
+          <div class="bar-controls">
+            <label id="diff-noise-wrap" class="diff-noise-toggle hidden">
+              <input type="checkbox" id="diff-hide-noise" checked />
+              <span>Hide save noise</span>
+            </label>
+            <input type="search" id="diff-search" class="hou-field hou-search" placeholder="Filter diff…" />
+          </div>
+        </div>
+
         <div id="diff-content" class="pane-scroll diff-view">
-          <div class="empty-msg">Choose a second .hip file or sample to compare nodes, parameters, and CPIO records.</div>
+          <div class="empty-msg">Choose a second .hip file (or pick a sample above) to compare nodes, flags, wires, channels, and CPIO records.</div>
         </div>
       </div>
     </section>
