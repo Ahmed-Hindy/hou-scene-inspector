@@ -3,44 +3,46 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>hou-scene-inspector — Houdini .hip Inspector</title>
+  <title>hou-scene-inspector — Houdini 21.0 .hip Inspector</title>
   <meta name="description" content="Inspect, graph, and diff Houdini .hip scene archives locally in your browser." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
     <div class="drop-overlay-box">
-      <div class="drop-title">Drop .hip file to inspect locally</div>
-      <div class="drop-sub">Runs locally via WebAssembly. Files never leave your machine.</div>
+      <div class="drop-title">Drop .hip file to open locally</div>
+      <div class="drop-sub">Parsed locally via WebAssembly. Files never leave your machine.</div>
     </div>
   </div>
 
-  <!-- Top Houdini Menu Bar -->
+  <!-- Authentic Houdini 21.0 compact top menu bar (28px) -->
   <header class="hou-menubar">
     <div class="menu-left">
-      <span class="hou-brand">hou-scene-inspector</span>
+      <span class="hou-brand">Houdini .hip Inspector</span>
       <span class="v-div"></span>
       <input type="file" id="file-input" accept=".hip,.hipnc,.hiplc" hidden />
-      <button type="button" class="hou-btn hou-btn-primary" id="btn-open-file">Open .hip…</button>
+      <button type="button" class="menu-item" id="btn-open-file">Open .hip…</button>
+      <button type="button" class="menu-item" id="btn-export-json" disabled>Export JSON</button>
+      <span class="v-div"></span>
+      <label class="menu-label" for="sample-select">Sample:</label>
       <select id="sample-select" class="hou-select" aria-label="Load sample scene">
         <option value="">Samples…</option>
       </select>
-      <button type="button" class="hou-btn" id="btn-export-json" disabled>Export JSON</button>
     </div>
 
     <div class="menu-center">
-      <span id="active-file-label" class="file-readout">No file loaded</span>
+      <span id="active-file-label" class="file-readout">untitled.hip</span>
     </div>
 
     <div class="menu-right">
-      <span class="hotkey-hint" title="H: Frame All · G: Frame Selected · Enter/I: Dive In · U: Up · Ctrl+F: Quick Find · ↑/↓: Walk Wires">
-        H · G · I/U · Ctrl+F
+      <span class="menu-meta" id="menu-take-label">Take: Main</span>
+      <span class="v-div"></span>
+      <span class="wasm-pill" title="100% local in browser via Pyodide WebAssembly">
+        <span class="status-led" id="runtime-dot"></span>
+        <span id="runtime-status">Starting…</span>
       </span>
       <span class="v-div"></span>
-      <span class="wasm-pill">
-        <span class="status-led" id="runtime-dot"></span>
-        <span id="runtime-status">Starting Pyodide…</span>
-      </span>
+      <a class="menu-link" href="https://github.com/Ahmed-Hindy/hou-scene-inspector" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
   </header>
 
@@ -61,7 +63,7 @@
 
     <div class="splitter" id="splitter-left" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
 
-    <!-- Center Pane: Docked Houdini Pane Tabs (Network View | Channels | Takes | CPIO | Diff) -->
+    <!-- Center Pane: Docked Houdini Pane Tabs -->
     <section class="hou-pane pane-center" id="pane-center">
       <div class="hou-pane-bar center-tab-bar">
         <div class="pane-tabs-inline" role="tablist" aria-label="Center pane views">
@@ -69,16 +71,16 @@
             Network View <span class="tab-badge" id="count-nodes">0</span>
           </button>
           <button type="button" class="hou-tab" data-tab="channels" role="tab" aria-selected="false">
-            Channels <span class="tab-badge" id="count-channels">0</span>
+            Animation / Channels <span class="tab-badge" id="count-channels">0</span>
           </button>
           <button type="button" class="hou-tab" data-tab="takes" role="tab" aria-selected="false">
-            Takes <span class="tab-badge" id="count-takes">0</span>
+            Take List <span class="tab-badge" id="count-takes">0</span>
           </button>
           <button type="button" class="hou-tab" data-tab="records" role="tab" aria-selected="false">
-            CPIO <span class="tab-badge" id="count-records">0</span>
+            CPIO Archive <span class="tab-badge" id="count-records">0</span>
           </button>
           <button type="button" class="hou-tab" data-tab="diff" role="tab" aria-selected="false">
-            Diff
+            Diff .hip
           </button>
         </div>
       </div>
@@ -87,14 +89,14 @@
       <div id="tab-scene" class="tab-panel active">
         <div class="net-path-toolbar">
           <div class="net-path-left">
-            <button type="button" class="hou-btn-sm" id="btn-net-up" title="Go up one level (U)">↑</button>
+            <button type="button" class="hou-btn-sm" id="btn-net-up" title="Go up one level (U)">▲</button>
             <div id="graph-breadcrumbs" class="hou-pathbar"></div>
           </div>
           <div class="graph-tools">
             <button type="button" class="hou-btn-sm" id="btn-quick-find" title="Quick Find Node (Ctrl+F)">Find</button>
-            <button type="button" class="hou-btn-sm" id="btn-zoom-out" title="Zoom out">−</button>
-            <button type="button" class="hou-btn-sm" id="btn-zoom-fit" title="Frame All (H)">H</button>
+            <button type="button" class="hou-btn-sm" id="btn-zoom-fit" title="Home / Frame All (H)">H</button>
             <button type="button" class="hou-btn-sm" id="btn-zoom-sel" title="Frame Selected (G)">G</button>
+            <button type="button" class="hou-btn-sm" id="btn-zoom-out" title="Zoom out">−</button>
             <button type="button" class="hou-btn-sm" id="btn-zoom-in" title="Zoom in">+</button>
           </div>
         </div>
@@ -102,21 +104,21 @@
         <div id="graph-canvas-wrap" class="network-canvas" tabindex="0">
           <!-- Quick Find Overlay (Ctrl+F) -->
           <div id="quick-find" class="quick-find hidden">
-            <input type="text" id="quick-find-input" class="hou-field quick-find-input" placeholder="Jump to node… (Esc to close)" autocomplete="off" />
+            <input type="text" id="quick-find-input" class="hou-field quick-find-input" placeholder="Find node… (Enter to jump, Esc to close)" autocomplete="off" />
             <div id="quick-find-results" class="quick-find-results"></div>
           </div>
 
-          <!-- MMB Node Info Floating Popover -->
+          <!-- Houdini MMB Hold Node Info Window -->
           <div id="node-info-popover" class="node-info-popover hidden"></div>
 
           <svg id="graph-svg" class="network-svg" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <pattern id="hou-grid-minor" width="24" height="24" patternUnits="userSpaceOnUse">
-                <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#282828" stroke-width="1" />
+                <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#252525" stroke-width="1" />
               </pattern>
               <pattern id="hou-grid-major" width="120" height="120" patternUnits="userSpaceOnUse">
                 <rect width="120" height="120" fill="url(#hou-grid-minor)" />
-                <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#313131" stroke-width="1" />
+                <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#2d2d2d" stroke-width="1" />
               </pattern>
             </defs>
             <rect width="100%" height="100%" fill="url(#hou-grid-major)" />
@@ -184,7 +186,7 @@
           </div>
           <div class="bar-controls">
             <input type="file" id="compare-file-input" accept=".hip,.hipnc,.hiplc" hidden />
-            <button type="button" class="hou-btn hou-btn-primary" id="btn-load-compare">Open B .hip…</button>
+            <button type="button" class="hou-btn-sm" id="btn-load-compare">Open B .hip…</button>
             <select id="compare-sample-select" class="hou-select compact" aria-label="Compare against sample">
               <option value="">Compare with sample…</option>
             </select>
@@ -204,7 +206,7 @@
         <div class="pane-tabs-inline">
           <span class="hou-tab active">Parameters</span>
         </div>
-        <input type="search" id="parm-search" class="hou-field hou-search" placeholder="Filter parms…" aria-label="Filter parameters" />
+        <input type="search" id="parm-search" class="hou-field hou-search" placeholder="Filter…" aria-label="Filter parameters" />
       </div>
       <div id="node-inspector" class="pane-scroll parm-pane">
         <div class="empty-msg">Select a node to inspect parameters.</div>
@@ -212,27 +214,33 @@
     </aside>
   </main>
 
-  <!-- Houdini Playbar / Timeline + Status Strip -->
-  <footer class="hou-playbar">
-    <div class="playbar-range">
-      <span class="pb-box mono" id="pb-start" title="Start Frame">1</span>
-      <div class="pb-track" id="pb-track" title="Saved frame range & current frame">
-        <div class="pb-ticks" id="pb-ticks"></div>
-        <div class="pb-cursor" id="pb-cursor" style="left: 0%">
-          <span class="pb-cursor-label mono" id="pb-cur">1</span>
+  <!-- Authentic Houdini 21.0 Playbar (Transport + Frame Ruler + Scrubber Block) -->
+  <footer class="hou-playbar-wrap">
+    <div class="hou-playbar">
+      <div class="pb-transport" aria-label="Playback transport (read-only)">
+        <button type="button" class="pb-btn" disabled title="First Frame">⏮</button>
+        <button type="button" class="pb-btn" disabled title="Previous Frame">◀</button>
+        <button type="button" class="pb-btn" disabled title="Play Forward">▶</button>
+        <button type="button" class="pb-btn" disabled title="Next Frame">▶|</button>
+      </div>
+
+      <span class="pb-num mono" id="pb-start" title="Global Start Frame">1</span>
+
+      <div class="pb-ruler" id="pb-track" title="Saved frame range, current frame, and keyframe ticks">
+        <div class="pb-ruler-numbers" id="pb-ruler-numbers"></div>
+        <div class="pb-ruler-ticks" id="pb-ticks"></div>
+        <div class="pb-scrubber" id="pb-cursor" style="left: 0%">
+          <span class="pb-scrubber-num mono" id="pb-cur">1</span>
         </div>
       </div>
-      <span class="pb-box mono" id="pb-end" title="End Frame">240</span>
+
+      <span class="pb-num mono" id="pb-end" title="Global End Frame">240</span>
+      <span class="pb-fps mono" id="pb-fps" title="Frames Per Second">24 fps</span>
     </div>
 
-    <div class="playbar-meta mono" id="telemetry-strip">
-      <span>24 fps</span>
-    </div>
-
-    <div class="playbar-right">
-      <span>Local WASM · Unofficial (not affiliated with SideFX)</span>
-      <span class="v-div-sm"></span>
-      <a href="https://github.com/Ahmed-Hindy/hou-scene-inspector" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <div class="hou-statusline">
+      <span class="mono" id="telemetry-strip">Houdini 21.0</span>
+      <span class="status-note">100% local in browser · Hold MMB on node for info · Double-click container to enter · Unofficial tool (not affiliated with SideFX)</span>
     </div>
   </footer>
 

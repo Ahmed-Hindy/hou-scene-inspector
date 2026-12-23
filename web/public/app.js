@@ -16,6 +16,9 @@ const state = {
   lastLayout: new Map(),
   isDraggingGraph: false,
   dragStart: { x: 0, y: 0 },
+  holdingNodeInfo: false,
+  lastNodeClickPath: null,
+  lastNodeClickTime: 0,
   showEmptyContexts: false,
   inspectorTab: "parms",
   parmShowRaw: new Set(),
@@ -29,6 +32,7 @@ const els = {
   btnOpenFile: document.getElementById("btn-open-file"),
   sampleSelect: document.getElementById("sample-select"),
   activeFileLabel: document.getElementById("active-file-label"),
+  menuTakeLabel: document.getElementById("menu-take-label"),
   btnExportJson: document.getElementById("btn-export-json"),
   telemetryStrip: document.getElementById("telemetry-strip"),
   pbStart: document.getElementById("pb-start"),
@@ -36,6 +40,8 @@ const els = {
   pbCur: document.getElementById("pb-cur"),
   pbCursor: document.getElementById("pb-cursor"),
   pbTicks: document.getElementById("pb-ticks"),
+  pbRulerNumbers: document.getElementById("pb-ruler-numbers"),
+  pbFps: document.getElementById("pb-fps"),
   sceneTree: document.getElementById("scene-tree"),
   treeSearch: document.getElementById("tree-search"),
   graphBreadcrumbs: document.getElementById("graph-breadcrumbs"),
@@ -75,7 +81,7 @@ const els = {
 worker.onmessage = (event) => {
   const msg = event.data;
   if (msg.type === "status") {
-    els.runtimeStatus.textContent = msg.phase === "ready" ? "Pyodide Ready" : msg.detail;
+    els.runtimeStatus.textContent = msg.phase === "ready" ? "Ready" : msg.detail;
     els.runtimeDot.classList.toggle("ready", msg.phase === "ready");
     els.runtimeDot.classList.toggle("error", msg.phase === "error");
     return;
@@ -101,7 +107,7 @@ function showToast(message, isError = false) {
   els.toast.classList.toggle("error", isError);
   els.toast.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), 2600);
+  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), 2500);
 }
 
 function formatBytes(bytes) {
@@ -153,16 +159,16 @@ function networkWatermarkFor(netPath) {
 
 function houdiniNodeStyle(nodeType) {
   const t = (nodeType || "").toLowerCase();
-  if (t.includes("merge")) return { fill: "#546657", glyph: "MRG", shape: "merge" };
+  if (t.includes("merge")) return { fill: "#566859", glyph: "MRG", shape: "merge" };
   if (t.includes("null")) return { fill: "#4e5259", glyph: "NUL", shape: "pill" };
   if (t.includes("subnet")) return { fill: "#5d6876", glyph: "SUB", shape: "container" };
-  if (t.includes("geo")) return { fill: "#5a6673", glyph: "GEO", shape: "container" };
-  if (t.includes("xform") || t.includes("transform")) return { fill: "#5f5b6b", glyph: "XFM", shape: "rect" };
-  if (t.includes("shader") || t.includes("mat")) return { fill: "#69586e", glyph: "MAT", shape: "rect" };
-  if (t.includes("rop") || t.includes("geometry") || t.includes("output")) return { fill: "#6e5555", glyph: "ROP", shape: "rect" };
-  if (t.includes("box")) return { fill: "#5c5c5c", glyph: "BOX", shape: "rect" };
+  if (t.includes("geo")) return { fill: "#5b6775", glyph: "GEO", shape: "container" };
+  if (t.includes("xform") || t.includes("transform")) return { fill: "#605c6d", glyph: "XFM", shape: "rect" };
+  if (t.includes("shader") || t.includes("mat")) return { fill: "#6a5970", glyph: "MAT", shape: "rect" };
+  if (t.includes("rop") || t.includes("geometry") || t.includes("output")) return { fill: "#705757", glyph: "ROP", shape: "rect" };
+  if (t.includes("box")) return { fill: "#5f5f5f", glyph: "BOX", shape: "rect" };
   const abbrev = (nodeType || "OP").replace(/[^a-z0-9]/gi, "").slice(0, 3).toUpperCase() || "OP";
-  return { fill: "#5c5c5c", glyph: abbrev, shape: "rect" };
+  return { fill: "#5f5f5f", glyph: abbrev, shape: "rect" };
 }
 
 async function initSamples() {
@@ -217,19 +223,33 @@ async function loadSample(slot, url, filename, opts = {}) {
 function renderPlaybar(scene) {
   const [start, end] = scene.frame_range || [1, 240];
   const cur = scene.current_frame ?? start;
+  const fps = scene.fps ?? 24;
+
   els.pbStart.textContent = String(start);
   els.pbEnd.textContent = String(end);
   els.pbCur.textContent = String(cur);
+  els.pbFps.textContent = `${fps} fps`;
+
   const span = Math.max(end - start, 1);
-  const pct = Math.min(96, Math.max(0, ((cur - start) / span) * 100));
+  const pct = Math.min(95, Math.max(0, ((cur - start) / span) * 100));
   els.pbCursor.style.left = `${pct}%`;
 
-  // Show green keyframe tick marks on the playbar when channels have segments
+  // Render Houdini-style frame ruler numbers along the playbar (e.g. 20, 40, 60, ...)
+  const step = span <= 60 ? 10 : span <= 250 ? 20 : span <= 600 ? 50 : 100;
+  const labels = [];
+  for (let f = Math.ceil(start / step) * step; f < end; f += step) {
+    const lp = ((f - start) / span) * 100;
+    if (lp > 4 && lp < 96) {
+      labels.push(`<span class="pb-frame-label" style="left:${lp}%">${f}</span>`);
+    }
+  }
+  els.pbRulerNumbers.innerHTML = labels.join("");
+
+  // Green keyframe ticks from .chn records
   const keyPositions = new Set();
   for (const ch of scene.channels || []) {
     if (!ch.is_keyframed) continue;
     let t = start;
-    const fps = scene.fps || 24;
     for (const seg of ch.channel?.segments || []) {
       keyPositions.add(Math.round(t));
       if (typeof seg.length === "number") t += seg.length * fps;
@@ -245,10 +265,11 @@ function renderPlaybar(scene) {
     .join("");
   els.pbTicks.innerHTML = tickHtml;
 
+  els.menuTakeLabel.textContent = `Take: ${scene.active_take || "Main"}`;
   els.telemetryStrip.textContent = [
-    scene.houdini_version ? `H${scene.houdini_version}` : null,
-    `${scene.fps ?? 24} fps`,
-    `Take: ${scene.active_take || "Main"}`,
+    scene.houdini_version ? `Houdini ${scene.houdini_version}` : null,
+    scene.save_platform || null,
+    scene.save_time || null,
   ]
     .filter(Boolean)
     .join("  ·  ");
@@ -261,7 +282,7 @@ function applyPrimaryScene(scene) {
   state.diffResult = null;
   state.inspectorTab = "parms";
   state.parmShowRaw.clear();
-  els.nodeInfoPopover.classList.add("hidden");
+  hideNodeInfoPopover();
 
   els.btnExportJson.disabled = false;
   els.activeFileLabel.textContent = `${scene.filename} (${formatBytes(scene.file_size)})`;
@@ -357,7 +378,7 @@ function renderTreeNodes(nodes, depth, query) {
     ].join("");
 
     out += `
-      <div class="tree-row ${selected}" data-node-path="${escapeHtml(node.path)}" style="padding-left: ${10 + depth * 14}px">
+      <div class="tree-row ${selected}" data-node-path="${escapeHtml(node.path)}" style="padding-left: ${10 + depth * 13}px">
         <span class="tree-name">${escapeHtml(node.name)}</span>
         <span class="tree-flags">${dots}</span>
         ${node.node_type ? `<span class="tree-type">${escapeHtml(node.node_type)}</span>` : ""}
@@ -380,6 +401,20 @@ function selectNode(path, { keepNetwork = false, autoFit = null } = {}) {
   renderTree();
   renderGraph({ autoFit: autoFit !== null ? autoFit : !keepNetwork });
   renderInspector();
+}
+
+function enterNodeNetwork(nodePath) {
+  const node = state.nodeMap.get(nodePath);
+  if (node && node.children && node.children.length > 0) {
+    window.getSelection()?.removeAllRanges();
+    state.currentNetworkPath = node.path;
+    const firstChild = `${node.path}/${node.children[0]}`;
+    if (state.nodeMap.has(firstChild)) {
+      selectNode(firstChild, { keepNetwork: true, autoFit: true });
+    } else {
+      renderGraph({ autoFit: true });
+    }
+  }
 }
 
 // Network View
@@ -414,7 +449,7 @@ function renderGraph({ autoFit = true } = {}) {
   els.graphEmpty.classList.add("hidden");
 
   const TILE_W = 96;
-  const TILE_H = 28;
+  const TILE_H = 26;
   const SCALE_X = 118;
   const SCALE_Y = 92;
 
@@ -439,7 +474,6 @@ function renderGraph({ autoFit = true } = {}) {
     (c) => layout.has(c.source_path) && layout.has(c.destination_path)
   );
 
-  // Group incoming edges per destination node so multi-input wires spread across the top edge
   const incomingByDst = new Map();
   for (const e of edges) {
     const list = incomingByDst.get(e.destination_path) || [];
@@ -482,35 +516,40 @@ function renderGraph({ autoFit = true } = {}) {
         ? `${node.node_type || "net"} · ${node.children.length}`
         : node.node_type || "";
 
-      const rx = style.shape === "pill" ? 14 : 3;
+      const rx = style.shape === "pill" ? 13 : 2;
       const incoming = incomingByDst.get(node.path) || [];
 
-      // Houdini wide multi-input bar on merge / multi-input nodes
-      let topPortsSvg = "";
-      if (style.shape === "merge" || incoming.length > 1) {
-        topPortsSvg = `<rect x="16" y="-6" width="${TILE_W - 32}" height="5" rx="2.5" class="hou-node-port" />`;
-      } else {
-        topPortsSvg = `<circle class="hou-node-port" cx="${TILE_W / 2}" cy="-4" r="3" />`;
-      }
+      const topPortsSvg =
+        style.shape === "merge" || incoming.length > 1
+          ? `<rect x="16" y="-6" width="${TILE_W - 32}" height="5" rx="2.5" class="hou-node-port" />`
+          : `<circle class="hou-node-port" cx="${TILE_W / 2}" cy="-4" r="3" />`;
 
+      // Houdini left flag segments (Bypass yellow / Lock red) + divider lines
       const leftBypass = flags.bypass
-        ? `<rect x="1" y="1" width="13" height="${TILE_H - 2}" rx="2" fill="#e5b82e" />`
-        : `<rect x="1" y="1" width="13" height="${TILE_H - 2}" rx="2" fill="rgba(0,0,0,0.22)" />`;
-      const leftExtra = flags.locked || flags.hard_locked
-        ? `<rect x="15" y="1" width="8" height="${TILE_H - 2}" fill="#d9534f" />`
-        : flags.template
-          ? `<rect x="15" y="1" width="8" height="${TILE_H - 2}" fill="#d96bb2" />`
-          : "";
+        ? `<rect x="1" y="1" width="12" height="${TILE_H - 2}" rx="1" fill="#e5b82e" />`
+        : `<rect x="1" y="1" width="12" height="${TILE_H - 2}" rx="1" fill="rgba(0,0,0,0.22)" />`;
+      const leftLock = flags.locked || flags.hard_locked
+        ? `<rect x="14" y="1" width="9" height="${TILE_H - 2}" fill="#cf4a46" />`
+        : "";
 
+      // Houdini right flag segments (Template pink / Display blue / Render purple)
+      const rightTemplate = flags.template
+        ? `<rect x="${TILE_W - 24}" y="1" width="9" height="${TILE_H - 2}" fill="#d465a8" />`
+        : "";
       const rightDisplay = flags.display
-        ? `<rect x="${TILE_W - 15}" y="1" width="14" height="${TILE_H - 2}" rx="2" fill="#3399ff" />`
+        ? `<rect x="${TILE_W - 14}" y="1" width="13" height="${TILE_H - 2}" rx="1" fill="#2e93e6" />`
         : flags.render
-          ? `<rect x="${TILE_W - 15}" y="1" width="14" height="${TILE_H - 2}" rx="2" fill="#9b6fd8" />`
-          : `<rect x="${TILE_W - 15}" y="1" width="14" height="${TILE_H - 2}" rx="2" fill="rgba(0,0,0,0.22)" />`;
+          ? `<rect x="${TILE_W - 14}" y="1" width="13" height="${TILE_H - 2}" rx="1" fill="#8f62cc" />`
+          : `<rect x="${TILE_W - 14}" y="1" width="13" height="${TILE_H - 2}" rx="1" fill="rgba(0,0,0,0.22)" />`;
+
+      const dividers = `
+        <line x1="13.5" y1="1" x2="13.5" y2="${TILE_H - 1}" stroke="#202020" stroke-width="1" />
+        <line x1="${TILE_W - 14.5}" y1="1" x2="${TILE_W - 14.5}" y2="${TILE_H - 1}" stroke="#202020" stroke-width="1" />
+      `;
 
       const containerFrame =
         style.shape === "container"
-          ? `<rect x="3" y="3" width="${TILE_W - 6}" height="${TILE_H - 6}" rx="2" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1" />`
+          ? `<rect x="16" y="3" width="${TILE_W - 32}" height="${TILE_H - 6}" rx="1" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1" />`
           : "";
 
       const selRing = sel
@@ -523,13 +562,15 @@ function renderGraph({ autoFit = true } = {}) {
           <circle class="hou-node-port" cx="${TILE_W / 2}" cy="${TILE_H + 4}" r="3" />
           <rect class="hou-node-tile" width="${TILE_W}" height="${TILE_H}" rx="${rx}" fill="${style.fill}" />
           ${leftBypass}
-          ${leftExtra}
+          ${leftLock}
+          ${rightTemplate}
           ${rightDisplay}
+          ${dividers}
           ${containerFrame}
-          <text x="${TILE_W / 2}" y="17.5" class="hou-node-glyph">${escapeHtml(style.glyph)}</text>
+          <text x="${TILE_W / 2}" y="16.5" class="hou-node-glyph">${escapeHtml(style.glyph)}</text>
           ${selRing}
-          <text x="${TILE_W + 10}" y="13" class="hou-node-label">${escapeHtml(node.name)}</text>
-          ${subLabel ? `<text x="${TILE_W + 10}" y="25" class="hou-node-sub">${escapeHtml(subLabel)}</text>` : ""}
+          <text x="${TILE_W + 9}" y="12" class="hou-node-label">${escapeHtml(node.name)}</text>
+          ${subLabel ? `<text x="${TILE_W + 9}" y="23" class="hou-node-sub">${escapeHtml(subLabel)}</text>` : ""}
         </g>
       `;
     })
@@ -596,17 +637,19 @@ function zoomAroundPoint(clientX, clientY, factor) {
   applyGraphTransform();
 }
 
-function showNodeInfoPopover(nodePath) {
+// Houdini MMB Hold Node Info Window (positioned near cursor, closes on mouseup unless pinned)
+function showNodeInfoPopover(nodePath, { clientX = null, clientY = null, pinned = false } = {}) {
   const node = state.nodeMap.get(nodePath);
   if (!node) return;
   const inputs = (state.scene.connections || []).filter((c) => c.destination_path === node.path);
   const outputs = (state.scene.connections || []).filter((c) => c.source_path === node.path);
   const binBytes = Object.values(node.binary_records || {}).reduce((acc, b) => acc + (b.size || 0), 0);
 
+  state.holdingNodeInfo = !pinned;
   els.nodeInfoPopover.innerHTML = `
     <div class="nip-head">
       <span>${escapeHtml(node.name)} (${escapeHtml(node.node_type || "node")})</span>
-      <button type="button" class="nip-close" id="btn-close-nip" title="Close">×</button>
+      ${pinned ? `<button type="button" class="nip-close" id="btn-close-nip" title="Close">×</button>` : `<span style="font-weight:400;color:#888">MMB</span>`}
     </div>
     <div class="nip-row"><span>Path</span><strong>${escapeHtml(node.path)}</strong></div>
     <div class="nip-row"><span>Inputs</span><strong>${inputs.length ? inputs.map((c) => c.source_path.split("/").pop()).join(", ") : "None"}</strong></div>
@@ -616,13 +659,32 @@ function showNodeInfoPopover(nodePath) {
     <div class="nip-row"><span>Children</span><strong>${(node.children || []).length}</strong></div>
     <div class="nip-row"><span>Binary Data</span><strong>${binBytes ? formatBytes(binBytes) : "None"}</strong></div>
   `;
+
+  const rect = els.graphCanvasWrap.getBoundingClientRect();
+  if (clientX !== null && clientY !== null) {
+    const popW = 276;
+    const popH = 190;
+    const left = Math.min(Math.max(8, clientX - rect.left + 14), Math.max(8, rect.width - popW - 8));
+    const top = Math.min(Math.max(8, clientY - rect.top + 14), Math.max(8, rect.height - popH - 8));
+    els.nodeInfoPopover.style.left = `${left}px`;
+    els.nodeInfoPopover.style.top = `${top}px`;
+    els.nodeInfoPopover.style.right = "auto";
+  } else {
+    els.nodeInfoPopover.style.left = "auto";
+    els.nodeInfoPopover.style.right = "10px";
+    els.nodeInfoPopover.style.top = "10px";
+  }
+
   els.nodeInfoPopover.classList.remove("hidden");
-  document.getElementById("btn-close-nip").addEventListener("click", () => {
-    els.nodeInfoPopover.classList.add("hidden");
-  });
+  const closeBtn = document.getElementById("btn-close-nip");
+  if (closeBtn) closeBtn.addEventListener("click", hideNodeInfoPopover);
 }
 
-// Inline SVG keyframe sparkline for channel-driven parameters
+function hideNodeInfoPopover() {
+  state.holdingNodeInfo = false;
+  els.nodeInfoPopover.classList.add("hidden");
+}
+
 function renderChannelSparkline(links) {
   const vals = [];
   for (const l of links) {
@@ -639,14 +701,14 @@ function renderChannelSparkline(links) {
   const pts = vals
     .map((v, i) => {
       const px = (i / (vals.length - 1)) * 196 + 2;
-      const py = 20 - ((v - min) / span) * 16;
+      const py = 18 - ((v - min) / span) * 14;
       return `${px.toFixed(1)},${py.toFixed(1)}`;
     })
     .join(" ");
-  return `<svg class="sparkline-svg" viewBox="0 0 200 24" preserveAspectRatio="none"><polyline fill="none" stroke="#86e2a9" stroke-width="1.5" points="${pts}" /></svg>`;
+  return `<svg class="sparkline-svg" viewBox="0 0 200 22" preserveAspectRatio="none"><polyline fill="none" stroke="#8ce3ad" stroke-width="1.5" points="${pts}" /></svg>`;
 }
 
-// Parameter Pane
+// Houdini 21.0 Parameter Pane
 function renderInspector() {
   const node = state.nodeMap.get(state.selectedNodePath);
   if (!node) {
@@ -657,16 +719,15 @@ function renderInspector() {
   const query = els.parmSearch.value.trim().toLowerCase();
   const flags = node.definition?.flags || {};
   const posText = Array.isArray(node.definition?.position)
-    ? `pos (${node.definition.position.map((v) => Number(v).toFixed(2)).join(", ")})`
+    ? `(${node.definition.position.map((v) => Number(v).toFixed(2)).join(", ")})`
     : "";
 
-  const flagPills = [
-    flags.display ? `<span class="flag-pill flag-display">Display</span>` : "",
-    flags.render ? `<span class="flag-pill flag-render">Render</span>` : "",
-    flags.bypass ? `<span class="flag-pill flag-bypass">Bypass</span>` : "",
-    flags.template ? `<span class="flag-pill flag-template">Template</span>` : "",
-    flags.locked || flags.hard_locked ? `<span class="flag-pill flag-lock">Locked</span>` : "",
-    posText ? `<span class="flag-pill flag-pos">${escapeHtml(posText)}</span>` : "",
+  const flagDots = [
+    flags.display ? `<span class="pflag"><i style="background:var(--hou-display)"></i>Display</span>` : "",
+    flags.render ? `<span class="pflag"><i style="background:var(--hou-render)"></i>Render</span>` : "",
+    flags.bypass ? `<span class="pflag"><i style="background:var(--hou-bypass)"></i>Bypass</span>` : "",
+    flags.template ? `<span class="pflag"><i style="background:var(--hou-template)"></i>Template</span>` : "",
+    flags.locked || flags.hard_locked ? `<span class="pflag"><i style="background:var(--hou-lock)"></i>Locked</span>` : "",
   ]
     .filter(Boolean)
     .join("");
@@ -762,7 +823,6 @@ function renderInspector() {
           .join("")}</div>`
       : `<div class="empty-msg">No parameters${query ? " match filter" : " on this node"}.</div>`;
   } else if (state.inspectorTab === "spare") {
-    // Group spare parm templates by folder_label
     const grouped = new Map();
     for (const t of node.spareparm_templates || []) {
       const folder = t.folder_label || "Root";
@@ -820,19 +880,20 @@ function renderInspector() {
 
   const diveBtn =
     node.children && node.children.length > 0
-      ? `<button type="button" class="hou-btn-sm" id="btn-dive-node" style="margin-top:8px">Dive inside (${node.children.length}) ▸</button>`
+      ? `<button type="button" class="hou-btn-sm" id="btn-dive-node" style="margin-top:6px">Enter (${node.children.length}) ▸</button>`
       : "";
 
   els.nodeInspector.innerHTML = `
     <div class="parm-node-header">
       <div class="parm-node-top">
-        <span class="parm-node-name">${escapeHtml(node.path)}</span>
-        <div class="parm-node-actions">
-          ${node.node_type ? `<span class="parm-node-type">${escapeHtml(node.node_type)}</span>` : ""}
-          <button type="button" class="hou-btn-sm" id="btn-node-info" title="Node Info (MMB)">i</button>
-        </div>
+        <span class="parm-node-name" title="${escapeHtml(node.path)}">${escapeHtml(node.path)}</span>
+        ${node.node_type ? `<span class="parm-node-type">${escapeHtml(node.node_type)}</span>` : ""}
+        <button type="button" class="hou-btn-sm" id="btn-node-info" title="Node Info (or hold MMB on node)">i</button>
       </div>
-      ${flagPills ? `<div class="parm-node-flags">${flagPills}</div>` : ""}
+      <div class="parm-node-subbar">
+        <span class="parm-flag-dots">${flagDots || "<span>No flags</span>"}</span>
+        <span>${escapeHtml(posText)}</span>
+      </div>
       ${diveBtn}
     </div>
     <div class="parm-folder-bar">${tabsHtml}</div>
@@ -840,16 +901,9 @@ function renderInspector() {
   `;
 
   const diveEl = document.getElementById("btn-dive-node");
-  if (diveEl) {
-    diveEl.addEventListener("click", () => {
-      state.currentNetworkPath = node.path;
-      renderGraph();
-    });
-  }
+  if (diveEl) diveEl.addEventListener("click", () => enterNodeNetwork(node.path));
   const infoEl = document.getElementById("btn-node-info");
-  if (infoEl) {
-    infoEl.addEventListener("click", () => showNodeInfoPopover(node.path));
-  }
+  if (infoEl) infoEl.addEventListener("click", () => showNodeInfoPopover(node.path, { pinned: true }));
 }
 
 // Channels / Takes / Records / Diff
@@ -948,7 +1002,7 @@ function renderTakes() {
               `
                 )
                 .join("")}</div>`
-            : `<div class="empty-msg" style="padding:10px 14px">No overrides.</div>`
+            : `<div class="empty-msg" style="padding:8px 12px">No overrides.</div>`
         }
       </div>
     `
@@ -1057,7 +1111,7 @@ function renderDiff() {
           <span>${escapeHtml(n.path)}</span>
           <span style="color:var(--hou-text-muted)">${n.changes.length} change(s)</span>
         </summary>
-        <div class="parm-form" style="padding:8px 14px">
+        <div class="parm-form" style="padding:8px 12px">
           ${n.changes
             .map(
               (c) => `
@@ -1087,7 +1141,7 @@ function renderDiff() {
         ${
           r.unified_diff
             ? `<pre class="diff-pre">${formatUnifiedDiff(r.unified_diff)}</pre>`
-            : `<div class="empty-msg" style="padding:8px 14px">Binary payload changed (${escapeHtml(r.left_classification)} → ${escapeHtml(r.right_classification)}).</div>`
+            : `<div class="empty-msg" style="padding:8px 12px">Binary payload changed (${escapeHtml(r.left_classification)} → ${escapeHtml(r.right_classification)}).</div>`
         }
       </details>
     `
@@ -1126,7 +1180,6 @@ function switchTab(tabName) {
   if (tabName === "scene" && state.scene) renderGraph({ autoFit: false });
 }
 
-// Quick Find (Ctrl+F)
 function openQuickFind() {
   if (!state.scene) return;
   switchTab("scene");
@@ -1164,7 +1217,6 @@ function renderQuickFindResults(query) {
     : `<div class="empty-msg" style="padding:8px">No matching nodes.</div>`;
 }
 
-// Draggable Splitters
 function initSplitters() {
   const root = document.documentElement;
   let activeSplitter = null;
@@ -1206,9 +1258,8 @@ function initSplitters() {
 function goUpNetwork() {
   const parts = state.currentNetworkPath.split("/").filter(Boolean);
   if (parts.length <= 1) return;
-  const parent = "/" + parts.slice(0, -1).join("/");
-  state.currentNetworkPath = parent;
-  renderGraph();
+  state.currentNetworkPath = "/" + parts.slice(0, -1).join("/");
+  renderGraph({ autoFit: true });
 }
 
 function walkWire(direction) {
@@ -1273,6 +1324,7 @@ function bindEvents() {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
+  // Tree View: click selects, double-click enters container without text selection
   els.sceneTree.addEventListener("click", (e) => {
     if (e.target.closest("#btn-toggle-empty-ctx")) {
       state.showEmptyContexts = !state.showEmptyContexts;
@@ -1282,11 +1334,31 @@ function bindEvents() {
     const ctxEl = e.target.closest("[data-network]");
     if (ctxEl) {
       state.currentNetworkPath = ctxEl.dataset.network;
-      renderGraph();
+      renderGraph({ autoFit: true });
       return;
     }
     const row = e.target.closest("[data-node-path]");
-    if (row) selectNode(row.dataset.nodePath);
+    if (row) {
+      const path = row.dataset.nodePath;
+      const now = performance.now();
+      if (state.lastNodeClickPath === path && now - state.lastNodeClickTime < 380) {
+        state.lastNodeClickPath = null;
+        state.lastNodeClickTime = 0;
+        enterNodeNetwork(path);
+        return;
+      }
+      state.lastNodeClickPath = path;
+      state.lastNodeClickTime = now;
+      selectNode(path);
+    }
+  });
+
+  els.sceneTree.addEventListener("dblclick", (e) => {
+    const row = e.target.closest("[data-node-path]");
+    if (row) {
+      e.preventDefault();
+      enterNodeNetwork(row.dataset.nodePath);
+    }
   });
 
   els.nodeInspector.addEventListener("click", (e) => {
@@ -1329,44 +1401,52 @@ function bindEvents() {
     const btn = e.target.closest("[data-network]");
     if (btn) {
       state.currentNetworkPath = btn.dataset.network;
-      renderGraph();
+      renderGraph({ autoFit: true });
     }
   });
 
   els.graphViewport.addEventListener("click", (e) => {
     const g = e.target.closest(".hou-node");
-    if (g) selectNode(g.dataset.nodePath, { keepNetwork: true });
-  });
-
-  // Middle-click on node opens Houdini-style Node Info popover
-  els.graphViewport.addEventListener("auxclick", (e) => {
-    if (e.button !== 1) return;
-    const g = e.target.closest(".hou-node");
-    if (g) {
-      e.preventDefault();
-      showNodeInfoPopover(g.dataset.nodePath);
+    if (!g) return;
+    const path = g.dataset.nodePath;
+    const now = performance.now();
+    if (state.lastNodeClickPath === path && now - state.lastNodeClickTime < 380) {
+      state.lastNodeClickPath = null;
+      state.lastNodeClickTime = 0;
+      enterNodeNetwork(path);
+      return;
     }
+    state.lastNodeClickPath = path;
+    state.lastNodeClickTime = now;
+    selectNode(path, { keepNetwork: true });
   });
 
+  // Double-click on a node enters it cleanly (never selects text)
   els.graphViewport.addEventListener("dblclick", (e) => {
     const g = e.target.closest(".hou-node");
     if (!g) return;
-    const node = state.nodeMap.get(g.dataset.nodePath);
-    if (node && node.children && node.children.length > 0) {
-      state.currentNetworkPath = node.path;
-      renderGraph();
-    }
+    e.preventDefault();
+    enterNodeNetwork(g.dataset.nodePath);
   });
 
-  // Pan with left-drag on empty canvas OR middle-drag anywhere
+  // Prevent browser auto-scroll icon on middle click inside Network View
+  els.graphCanvasWrap.addEventListener("auxclick", (e) => {
+    if (e.button === 1) e.preventDefault();
+  });
+
+  // Hold MMB on a node => Houdini Node Info popover while held; MMB on canvas => pan
   els.graphCanvasWrap.addEventListener("mousedown", (e) => {
-    const onNode = Boolean(e.target.closest(".hou-node"));
-    if (e.button === 1 && onNode) {
+    const nodeEl = e.target.closest(".hou-node");
+    if (e.button === 1 && nodeEl) {
       e.preventDefault();
-      showNodeInfoPopover(e.target.closest(".hou-node").dataset.nodePath);
+      showNodeInfoPopover(nodeEl.dataset.nodePath, {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        pinned: false,
+      });
       return;
     }
-    if (e.button === 1 || (e.button === 0 && !onNode)) {
+    if (e.button === 1 || (e.button === 0 && !nodeEl)) {
       if (e.button === 1) e.preventDefault();
       state.isDraggingGraph = true;
       state.dragStart = {
@@ -1387,6 +1467,9 @@ function bindEvents() {
   window.addEventListener("mouseup", () => {
     state.isDraggingGraph = false;
     els.graphCanvasWrap.classList.remove("dragging");
+    if (state.holdingNodeInfo) {
+      hideNodeInfoPopover();
+    }
   });
 
   // Cursor-centered wheel zoom
@@ -1399,7 +1482,7 @@ function bindEvents() {
     { passive: false }
   );
 
-  // Quick Find events
+  // Quick Find
   els.quickFindInput.addEventListener("input", () => renderQuickFindResults(els.quickFindInput.value));
   els.quickFindInput.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -1433,7 +1516,7 @@ function bindEvents() {
     }
     if (e.key === "Escape") {
       closeQuickFind();
-      els.nodeInfoPopover.classList.add("hidden");
+      hideNodeInfoPopover();
       return;
     }
     if (isTyping) return;
@@ -1446,11 +1529,7 @@ function bindEvents() {
     } else if (k === "u") {
       goUpNetwork();
     } else if (k === "i" || e.key === "Enter") {
-      const node = state.nodeMap.get(state.selectedNodePath);
-      if (node && node.children && node.children.length > 0) {
-        state.currentNetworkPath = node.path;
-        renderGraph();
-      }
+      enterNodeNetwork(state.selectedNodePath);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       walkWire("up");
@@ -1506,7 +1585,7 @@ async function boot() {
       await loadSample("primary", first.url, first.filename, { silent: true });
     }
   } catch (err) {
-    els.runtimeStatus.textContent = "WASM failed to load";
+    els.runtimeStatus.textContent = "WASM error";
     els.runtimeDot.classList.add("error");
     showToast(`Runtime init error: ${err.message}`, true);
   }
