@@ -9,6 +9,12 @@ preserve binary records, diff archive records, and export JSON reports.
 
 It does not cook or evaluate Houdini networks.
 
+## Web App (100% Local in Browser)
+
+Try it without installing anything: **[hou-scene-inspector.web.app](https://hou-scene-inspector.web.app)**
+
+The web workbench runs the real `hou_scene_inspector` Python package locally in your browser via Pyodide WebAssembly. Uploaded `.hip` files never leave your machine. See [web/README.md](web/README.md) for local preview and Firebase Hosting deployment.
+
 ## Install
 
 ```powershell

@@ -7,3 +7,4 @@ build/
 dist/
 *.egg-info/
 tests/fixtures/hip/generated/backup/
+.firebase/

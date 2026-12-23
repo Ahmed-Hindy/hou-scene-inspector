@@ -1,0 +1,58 @@
+[
+  {
+    "id": "merge_two_boxes",
+    "label": "Merge Two Boxes",
+    "description": "Multi-input SOP network with wired connections",
+    "filename": "merge_two_boxes.hip",
+    "url": "samples/merge_two_boxes.hip",
+    "size": 102227
+  },
+  {
+    "id": "rop_and_materials",
+    "label": "ROP & Materials",
+    "description": "Multi-context scene (/obj, /mat, /out)",
+    "filename": "rop_and_materials.hip",
+    "url": "samples/rop_and_materials.hip",
+    "size": 202139
+  },
+  {
+    "id": "animated_translate",
+    "label": "Animated Translate",
+    "description": "Keyframed animation channels driving transform parms",
+    "filename": "animated_translate.hip",
+    "url": "samples/animated_translate.hip",
+    "size": 100700
+  },
+  {
+    "id": "custom_spare_parms",
+    "label": "Custom Spare Parms",
+    "description": "Node with custom spare parameter templates",
+    "filename": "custom_spare_parms.hip",
+    "url": "samples/custom_spare_parms.hip",
+    "size": 97700
+  },
+  {
+    "id": "two_takes_changed_parm",
+    "label": "Two Takes Override",
+    "description": "Scene with multiple takes and parameter overrides",
+    "filename": "two_takes_changed_parm.hip",
+    "url": "samples/two_takes_changed_parm.hip",
+    "size": 100503
+  },
+  {
+    "id": "nested_subnet",
+    "label": "Nested Subnet",
+    "description": "Nested operator hierarchies inside a SOP subnet",
+    "filename": "nested_subnet.hip",
+    "url": "samples/nested_subnet.hip",
+    "size": 101300
+  },
+  {
+    "id": "locked_geometry_or_stash",
+    "label": "Locked Geometry / Binary",
+    "description": "Binary geometry records with SHA-256 and hex previews",
+    "filename": "locked_geometry_or_stash.hip",
+    "url": "samples/locked_geometry_or_stash.hip",
+    "size": 100904
+  }
+]
