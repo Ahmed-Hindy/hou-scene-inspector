@@ -1,4 +1,5 @@
-const worker = new Worker("worker.js");
+const APP_VERSION = "20261223b";
+const worker = new Worker(`worker.js?v=${APP_VERSION}`);
 
 const pendingRequests = new Map();
 let nextReqId = 1;

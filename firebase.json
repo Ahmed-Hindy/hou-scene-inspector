@@ -21,7 +21,7 @@
         ]
       },
       {
-        "source": "**/*.html",
+        "source": "**/*.@(html|js|css|py)",
         "headers": [
           {
             "key": "Cache-Control",

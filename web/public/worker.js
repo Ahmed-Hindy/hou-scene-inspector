@@ -1,6 +1,7 @@
 /* global importScripts, loadPyodide */
 
 const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/";
+const BUNDLE_VER = "20261223b";
 
 const PACKAGE_FILES = [
   "__init__.py",
@@ -32,7 +33,7 @@ async function ensureReady() {
     pyodide.FS.mkdirTree("/app/hou_scene_inspector");
 
     const fetchPromises = PACKAGE_FILES.map(async (filename) => {
-      const resp = await fetch(`py/hou_scene_inspector/${filename}`);
+      const resp = await fetch(`py/hou_scene_inspector/${filename}?v=${BUNDLE_VER}`, { cache: "no-store" });
       if (!resp.ok) {
         throw new Error(`Failed to fetch ${filename} (${resp.status})`);
       }
@@ -41,7 +42,7 @@ async function ensureReady() {
     });
 
     const bridgePromise = (async () => {
-      const resp = await fetch("py/web_bridge.py");
+      const resp = await fetch(`py/web_bridge.py?v=${BUNDLE_VER}`, { cache: "no-store" });
       if (!resp.ok) {
         throw new Error(`Failed to fetch web_bridge.py (${resp.status})`);
       }
