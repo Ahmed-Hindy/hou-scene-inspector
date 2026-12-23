@@ -15,7 +15,7 @@
     </div>
   </div>
 
-  <!-- Houdini-style top menu & desktop bar -->
+  <!-- Top Houdini Menu Bar -->
   <header class="hou-menubar">
     <div class="menu-left">
       <span class="hou-brand">hou-scene-inspector</span>
@@ -33,6 +33,10 @@
     </div>
 
     <div class="menu-right">
+      <span class="hotkey-hint" title="H: Frame All · G: Frame Selected · Enter/I: Dive In · U: Up · Ctrl+F: Quick Find · ↑/↓: Walk Wires">
+        H · G · I/U · Ctrl+F
+      </span>
+      <span class="v-div"></span>
       <span class="wasm-pill">
         <span class="status-led" id="runtime-dot"></span>
         <span id="runtime-status">Starting Pyodide…</span>
@@ -40,106 +44,108 @@
     </div>
   </header>
 
-  <!-- Houdini Pane Tab Strip -->
-  <nav class="hou-desktop-tabs" role="tablist" aria-label="Workspace views">
-    <button type="button" class="pane-tab active" data-tab="scene" role="tab" aria-selected="true">
-      Network View <span class="tab-badge" id="count-nodes">0</span>
-    </button>
-    <button type="button" class="pane-tab" data-tab="channels" role="tab" aria-selected="false">
-      Channels <span class="tab-badge" id="count-channels">0</span>
-    </button>
-    <button type="button" class="pane-tab" data-tab="takes" role="tab" aria-selected="false">
-      Takes <span class="tab-badge" id="count-takes">0</span>
-    </button>
-    <button type="button" class="pane-tab" data-tab="records" role="tab" aria-selected="false">
-      CPIO Records <span class="tab-badge" id="count-records">0</span>
-    </button>
-    <button type="button" class="pane-tab" data-tab="diff" role="tab" aria-selected="false">
-      Diff .hip
-    </button>
-  </nav>
-
-  <main class="workspace">
-    <!-- TAB 1: Houdini 3-Pane Desktop (Tree View + Network Editor + Parameters) -->
-    <div id="tab-scene" class="tab-panel active">
-      <div class="hou-split-3">
-        <!-- Left: Tree View -->
-        <aside class="hou-pane pane-tree">
-          <div class="hou-pane-header">
-            <span class="hou-pane-tab">Tree View</span>
-            <input type="search" id="tree-search" class="hou-field hou-search" placeholder="Filter…" aria-label="Filter nodes" />
-          </div>
-          <div id="scene-tree" class="pane-scroll tree-body">
-            <div class="empty-msg">Loading sample scene…</div>
-          </div>
-        </aside>
-
-        <!-- Center: Network Editor -->
-        <section class="hou-pane pane-network">
-          <div class="hou-pane-header">
-            <div class="net-header-left">
-              <span class="hou-pane-tab">Network View</span>
-              <div id="graph-breadcrumbs" class="hou-pathbar"></div>
-            </div>
-            <div class="graph-tools">
-              <button type="button" class="hou-btn-sm" id="btn-zoom-out" title="Zoom out">−</button>
-              <button type="button" class="hou-btn-sm" id="btn-zoom-fit" title="Frame All (H)">Frame All</button>
-              <button type="button" class="hou-btn-sm" id="btn-zoom-in" title="Zoom in">+</button>
-            </div>
-          </div>
-          <div id="graph-canvas-wrap" class="network-canvas">
-            <svg id="graph-svg" class="network-svg" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <pattern id="hou-grid-minor" width="24" height="24" patternUnits="userSpaceOnUse">
-                  <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#282828" stroke-width="1" />
-                </pattern>
-                <pattern id="hou-grid-major" width="120" height="120" patternUnits="userSpaceOnUse">
-                  <rect width="120" height="120" fill="url(#hou-grid-minor)" />
-                  <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#313131" stroke-width="1" />
-                </pattern>
-              </defs>
-              <rect width="100%" height="100%" fill="url(#hou-grid-major)" />
-              <g id="graph-viewport"></g>
-            </svg>
-            <div id="network-watermark" class="network-watermark">SOP</div>
-            <div id="graph-empty" class="graph-empty hidden">Empty network. Drop a .hip file anywhere to open.</div>
-          </div>
-        </section>
-
-        <!-- Right: Parameter Pane -->
-        <aside class="hou-pane pane-parms">
-          <div class="hou-pane-header">
-            <span class="hou-pane-tab">Parameters</span>
-            <input type="search" id="parm-search" class="hou-field hou-search" placeholder="Filter parms…" aria-label="Filter parameters" />
-          </div>
-          <div id="node-inspector" class="pane-scroll parm-pane">
-            <div class="empty-msg">Select a node to inspect parameters.</div>
-          </div>
-        </aside>
+  <!-- Unified Houdini 3-Pane Desktop with Draggable Splitters -->
+  <main class="hou-desktop" id="hou-desktop">
+    <!-- Left Pane: Tree View -->
+    <aside class="hou-pane pane-tree" id="pane-tree">
+      <div class="hou-pane-bar">
+        <div class="pane-tabs-inline">
+          <span class="hou-tab active">Tree View</span>
+        </div>
+        <input type="search" id="tree-search" class="hou-field hou-search" placeholder="Filter…" aria-label="Filter nodes" />
       </div>
-    </div>
-
-    <!-- TAB 2: Channels -->
-    <div id="tab-channels" class="tab-panel">
-      <div class="hou-subbar">
-        <input type="search" id="channel-search" class="hou-field subbar-search" placeholder="Filter by node path, channel, or expression…" />
-        <span class="subbar-meta mono" id="channel-meta"></span>
+      <div id="scene-tree" class="pane-scroll tree-body">
+        <div class="empty-msg">Loading sample scene…</div>
       </div>
-      <div id="channels-content" class="pane-scroll"></div>
-    </div>
+    </aside>
 
-    <!-- TAB 3: Takes -->
-    <div id="tab-takes" class="tab-panel">
-      <div id="takes-content" class="pane-scroll takes-body"></div>
-    </div>
+    <div class="splitter" id="splitter-left" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
 
-    <!-- TAB 4: CPIO Records -->
-    <div id="tab-records" class="tab-panel">
-      <div class="hou-split-2">
-        <div class="hou-pane">
-          <div class="hou-pane-header">
-            <span class="hou-pane-tab">CPIO Archive</span>
-            <div class="bar-controls">
+    <!-- Center Pane: Docked Houdini Pane Tabs (Network View | Channels | Takes | CPIO | Diff) -->
+    <section class="hou-pane pane-center" id="pane-center">
+      <div class="hou-pane-bar center-tab-bar">
+        <div class="pane-tabs-inline" role="tablist" aria-label="Center pane views">
+          <button type="button" class="hou-tab active" data-tab="scene" role="tab" aria-selected="true">
+            Network View <span class="tab-badge" id="count-nodes">0</span>
+          </button>
+          <button type="button" class="hou-tab" data-tab="channels" role="tab" aria-selected="false">
+            Channels <span class="tab-badge" id="count-channels">0</span>
+          </button>
+          <button type="button" class="hou-tab" data-tab="takes" role="tab" aria-selected="false">
+            Takes <span class="tab-badge" id="count-takes">0</span>
+          </button>
+          <button type="button" class="hou-tab" data-tab="records" role="tab" aria-selected="false">
+            CPIO <span class="tab-badge" id="count-records">0</span>
+          </button>
+          <button type="button" class="hou-tab" data-tab="diff" role="tab" aria-selected="false">
+            Diff
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 1: Network View -->
+      <div id="tab-scene" class="tab-panel active">
+        <div class="net-path-toolbar">
+          <div class="net-path-left">
+            <button type="button" class="hou-btn-sm" id="btn-net-up" title="Go up one level (U)">↑</button>
+            <div id="graph-breadcrumbs" class="hou-pathbar"></div>
+          </div>
+          <div class="graph-tools">
+            <button type="button" class="hou-btn-sm" id="btn-quick-find" title="Quick Find Node (Ctrl+F)">Find</button>
+            <button type="button" class="hou-btn-sm" id="btn-zoom-out" title="Zoom out">−</button>
+            <button type="button" class="hou-btn-sm" id="btn-zoom-fit" title="Frame All (H)">H</button>
+            <button type="button" class="hou-btn-sm" id="btn-zoom-sel" title="Frame Selected (G)">G</button>
+            <button type="button" class="hou-btn-sm" id="btn-zoom-in" title="Zoom in">+</button>
+          </div>
+        </div>
+
+        <div id="graph-canvas-wrap" class="network-canvas" tabindex="0">
+          <!-- Quick Find Overlay (Ctrl+F) -->
+          <div id="quick-find" class="quick-find hidden">
+            <input type="text" id="quick-find-input" class="hou-field quick-find-input" placeholder="Jump to node… (Esc to close)" autocomplete="off" />
+            <div id="quick-find-results" class="quick-find-results"></div>
+          </div>
+
+          <!-- MMB Node Info Floating Popover -->
+          <div id="node-info-popover" class="node-info-popover hidden"></div>
+
+          <svg id="graph-svg" class="network-svg" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <pattern id="hou-grid-minor" width="24" height="24" patternUnits="userSpaceOnUse">
+                <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#282828" stroke-width="1" />
+              </pattern>
+              <pattern id="hou-grid-major" width="120" height="120" patternUnits="userSpaceOnUse">
+                <rect width="120" height="120" fill="url(#hou-grid-minor)" />
+                <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#313131" stroke-width="1" />
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#hou-grid-major)" />
+            <g id="graph-viewport"></g>
+          </svg>
+          <div id="network-watermark" class="network-watermark">SOP</div>
+          <div id="graph-empty" class="graph-empty hidden">Empty network. Drop a .hip file anywhere to open.</div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Channels -->
+      <div id="tab-channels" class="tab-panel">
+        <div class="hou-subbar">
+          <input type="search" id="channel-search" class="hou-field subbar-search" placeholder="Filter by node path, channel, or expression…" />
+          <span class="subbar-meta mono" id="channel-meta"></span>
+        </div>
+        <div id="channels-content" class="pane-scroll"></div>
+      </div>
+
+      <!-- TAB 3: Takes -->
+      <div id="tab-takes" class="tab-panel">
+        <div id="takes-content" class="pane-scroll takes-body"></div>
+      </div>
+
+      <!-- TAB 4: CPIO Records -->
+      <div id="tab-records" class="tab-panel">
+        <div class="hou-split-2">
+          <div class="sub-pane">
+            <div class="hou-subbar">
               <select id="record-class-filter" class="hou-select compact" aria-label="Filter record type">
                 <option value="all">All types</option>
                 <option value="text">text</option>
@@ -151,53 +157,80 @@
               </select>
               <input type="search" id="record-search" class="hou-field hou-search" placeholder="Filter…" />
             </div>
+            <div id="records-table-wrap" class="pane-scroll"></div>
           </div>
-          <div id="records-table-wrap" class="pane-scroll"></div>
-        </div>
 
-        <div class="hou-pane">
-          <div class="hou-pane-header">
-            <span class="hou-pane-tab mono" id="record-viewer-title">Payload</span>
-            <span class="subbar-meta mono" id="record-viewer-meta"></span>
-          </div>
-          <div id="record-viewer-body" class="pane-scroll payload-view">
-            <div class="empty-msg">Select a CPIO entry to view its decoded text or hex dump.</div>
+          <div class="sub-pane">
+            <div class="hou-subbar">
+              <span class="mono" id="record-viewer-title" style="font-weight:600">Payload</span>
+              <span class="subbar-meta mono" id="record-viewer-meta"></span>
+            </div>
+            <div id="record-viewer-body" class="pane-scroll payload-view">
+              <div class="empty-msg">Select a CPIO entry to view its decoded text or hex dump.</div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- TAB 5: Diff -->
-    <div id="tab-diff" class="tab-panel">
-      <div class="hou-subbar">
-        <div class="diff-pair">
-          <span class="diff-tag">A</span>
-          <span id="diff-left-name" class="mono">—</span>
-          <span class="diff-sep">vs</span>
-          <span class="diff-tag">B</span>
-          <span id="diff-right-name" class="mono">None</span>
+      <!-- TAB 5: Diff -->
+      <div id="tab-diff" class="tab-panel">
+        <div class="hou-subbar">
+          <div class="diff-pair">
+            <span class="diff-tag">A</span>
+            <span id="diff-left-name" class="mono">—</span>
+            <span class="diff-sep">vs</span>
+            <span class="diff-tag">B</span>
+            <span id="diff-right-name" class="mono">None</span>
+          </div>
+          <div class="bar-controls">
+            <input type="file" id="compare-file-input" accept=".hip,.hipnc,.hiplc" hidden />
+            <button type="button" class="hou-btn hou-btn-primary" id="btn-load-compare">Open B .hip…</button>
+            <select id="compare-sample-select" class="hou-select compact" aria-label="Compare against sample">
+              <option value="">Compare with sample…</option>
+            </select>
+          </div>
         </div>
-        <div class="bar-controls">
-          <input type="file" id="compare-file-input" accept=".hip,.hipnc,.hiplc" hidden />
-          <button type="button" class="hou-btn hou-btn-primary" id="btn-load-compare">Open B .hip…</button>
-          <select id="compare-sample-select" class="hou-select compact" aria-label="Compare against sample">
-            <option value="">Compare with sample…</option>
-          </select>
+        <div id="diff-content" class="pane-scroll diff-view">
+          <div class="empty-msg">Choose a second .hip file or sample to compare nodes, parameters, and CPIO records.</div>
         </div>
       </div>
-      <div id="diff-content" class="pane-scroll diff-view">
-        <div class="empty-msg">Choose a second .hip file or sample to compare nodes, parameters, and CPIO records.</div>
+    </section>
+
+    <div class="splitter" id="splitter-right" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
+
+    <!-- Right Pane: Parameters -->
+    <aside class="hou-pane pane-parms" id="pane-parms">
+      <div class="hou-pane-bar">
+        <div class="pane-tabs-inline">
+          <span class="hou-tab active">Parameters</span>
+        </div>
+        <input type="search" id="parm-search" class="hou-field hou-search" placeholder="Filter parms…" aria-label="Filter parameters" />
       </div>
-    </div>
+      <div id="node-inspector" class="pane-scroll parm-pane">
+        <div class="empty-msg">Select a node to inspect parameters.</div>
+      </div>
+    </aside>
   </main>
 
-  <!-- Houdini-style bottom playbar / status strip -->
-  <footer class="hou-statusbar">
-    <div class="status-left mono" id="telemetry-strip">
-      <span>Ready</span>
+  <!-- Houdini Playbar / Timeline + Status Strip -->
+  <footer class="hou-playbar">
+    <div class="playbar-range">
+      <span class="pb-box mono" id="pb-start" title="Start Frame">1</span>
+      <div class="pb-track" id="pb-track" title="Saved frame range & current frame">
+        <div class="pb-ticks" id="pb-ticks"></div>
+        <div class="pb-cursor" id="pb-cursor" style="left: 0%">
+          <span class="pb-cursor-label mono" id="pb-cur">1</span>
+        </div>
+      </div>
+      <span class="pb-box mono" id="pb-end" title="End Frame">240</span>
     </div>
-    <div class="status-right">
-      <span>100% local in browser · Unofficial tool (not affiliated with SideFX)</span>
+
+    <div class="playbar-meta mono" id="telemetry-strip">
+      <span>24 fps</span>
+    </div>
+
+    <div class="playbar-right">
+      <span>Local WASM · Unofficial (not affiliated with SideFX)</span>
       <span class="v-div-sm"></span>
       <a href="https://github.com/Ahmed-Hindy/hou-scene-inspector" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>

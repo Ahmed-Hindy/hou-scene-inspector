@@ -13,10 +13,12 @@ const state = {
   compareScene: null,
   diffResult: null,
   graphTransform: { x: 40, y: 40, scale: 1 },
+  lastLayout: new Map(),
   isDraggingGraph: false,
   dragStart: { x: 0, y: 0 },
   showEmptyContexts: false,
   inspectorTab: "parms",
+  parmShowRaw: new Set(),
 };
 
 const els = {
@@ -29,6 +31,11 @@ const els = {
   activeFileLabel: document.getElementById("active-file-label"),
   btnExportJson: document.getElementById("btn-export-json"),
   telemetryStrip: document.getElementById("telemetry-strip"),
+  pbStart: document.getElementById("pb-start"),
+  pbEnd: document.getElementById("pb-end"),
+  pbCur: document.getElementById("pb-cur"),
+  pbCursor: document.getElementById("pb-cursor"),
+  pbTicks: document.getElementById("pb-ticks"),
   sceneTree: document.getElementById("scene-tree"),
   treeSearch: document.getElementById("tree-search"),
   graphBreadcrumbs: document.getElementById("graph-breadcrumbs"),
@@ -36,6 +43,10 @@ const els = {
   graphViewport: document.getElementById("graph-viewport"),
   graphEmpty: document.getElementById("graph-empty"),
   networkWatermark: document.getElementById("network-watermark"),
+  quickFind: document.getElementById("quick-find"),
+  quickFindInput: document.getElementById("quick-find-input"),
+  quickFindResults: document.getElementById("quick-find-results"),
+  nodeInfoPopover: document.getElementById("node-info-popover"),
   nodeInspector: document.getElementById("node-inspector"),
   parmSearch: document.getElementById("parm-search"),
   channelsContent: document.getElementById("channels-content"),
@@ -90,7 +101,7 @@ function showToast(message, isError = false) {
   els.toast.classList.toggle("error", isError);
   els.toast.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), 2800);
+  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), 2600);
 }
 
 function formatBytes(bytes) {
@@ -140,14 +151,18 @@ function networkWatermarkFor(netPath) {
   return root.toUpperCase();
 }
 
-function houdiniNodeFill(nodeType) {
+function houdiniNodeStyle(nodeType) {
   const t = (nodeType || "").toLowerCase();
-  if (t.includes("geo") || t.includes("subnet")) return "#5a6673";
-  if (t.includes("merge") || t.includes("null")) return "#546657";
-  if (t.includes("xform") || t.includes("transform")) return "#5f5b6b";
-  if (t.includes("shader") || t.includes("mat")) return "#69586e";
-  if (t.includes("rop") || t.includes("output")) return "#6e5555";
-  return "#5c5c5c";
+  if (t.includes("merge")) return { fill: "#546657", glyph: "MRG", shape: "merge" };
+  if (t.includes("null")) return { fill: "#4e5259", glyph: "NUL", shape: "pill" };
+  if (t.includes("subnet")) return { fill: "#5d6876", glyph: "SUB", shape: "container" };
+  if (t.includes("geo")) return { fill: "#5a6673", glyph: "GEO", shape: "container" };
+  if (t.includes("xform") || t.includes("transform")) return { fill: "#5f5b6b", glyph: "XFM", shape: "rect" };
+  if (t.includes("shader") || t.includes("mat")) return { fill: "#69586e", glyph: "MAT", shape: "rect" };
+  if (t.includes("rop") || t.includes("geometry") || t.includes("output")) return { fill: "#6e5555", glyph: "ROP", shape: "rect" };
+  if (t.includes("box")) return { fill: "#5c5c5c", glyph: "BOX", shape: "rect" };
+  const abbrev = (nodeType || "OP").replace(/[^a-z0-9]/gi, "").slice(0, 3).toUpperCase() || "OP";
+  return { fill: "#5c5c5c", glyph: abbrev, shape: "rect" };
 }
 
 async function initSamples() {
@@ -199,12 +214,54 @@ async function loadSample(slot, url, filename, opts = {}) {
   }
 }
 
+function renderPlaybar(scene) {
+  const [start, end] = scene.frame_range || [1, 240];
+  const cur = scene.current_frame ?? start;
+  els.pbStart.textContent = String(start);
+  els.pbEnd.textContent = String(end);
+  els.pbCur.textContent = String(cur);
+  const span = Math.max(end - start, 1);
+  const pct = Math.min(96, Math.max(0, ((cur - start) / span) * 100));
+  els.pbCursor.style.left = `${pct}%`;
+
+  // Show green keyframe tick marks on the playbar when channels have segments
+  const keyPositions = new Set();
+  for (const ch of scene.channels || []) {
+    if (!ch.is_keyframed) continue;
+    let t = start;
+    const fps = scene.fps || 24;
+    for (const seg of ch.channel?.segments || []) {
+      keyPositions.add(Math.round(t));
+      if (typeof seg.length === "number") t += seg.length * fps;
+    }
+  }
+  const tickHtml = [...keyPositions]
+    .filter((f) => f >= start && f <= end)
+    .slice(0, 80)
+    .map((f) => {
+      const kp = ((f - start) / span) * 100;
+      return `<span class="pb-key-tick" style="left:${kp}%" title="Keyframe ~f${f}"></span>`;
+    })
+    .join("");
+  els.pbTicks.innerHTML = tickHtml;
+
+  els.telemetryStrip.textContent = [
+    scene.houdini_version ? `H${scene.houdini_version}` : null,
+    `${scene.fps ?? 24} fps`,
+    `Take: ${scene.active_take || "Main"}`,
+  ]
+    .filter(Boolean)
+    .join("  ·  ");
+}
+
 function applyPrimaryScene(scene) {
   state.scene = scene;
   state.nodeMap = new Map(scene.nodes.map((n) => [n.path, n]));
   state.selectedRecordName = null;
   state.diffResult = null;
   state.inspectorTab = "parms";
+  state.parmShowRaw.clear();
+  els.nodeInfoPopover.classList.add("hidden");
 
   els.btnExportJson.disabled = false;
   els.activeFileLabel.textContent = `${scene.filename} (${formatBytes(scene.file_size)})`;
@@ -214,17 +271,7 @@ function applyPrimaryScene(scene) {
   els.countRecords.textContent = String(scene.record_entries.length);
   els.diffLeftName.textContent = `${scene.filename} (${formatBytes(scene.file_size)})`;
 
-  const frames = scene.frame_range ? `${scene.frame_range[0]}–${scene.frame_range[1]}` : "—";
-  els.telemetryStrip.textContent = [
-    scene.houdini_version ? `Houdini ${scene.houdini_version}` : null,
-    `${scene.fps ?? 24} fps`,
-    `Range ${frames}`,
-    `Take: ${scene.active_take || "Main"}`,
-    scene.save_platform || null,
-  ]
-    .filter(Boolean)
-    .join("   |   ");
-
+  renderPlaybar(scene);
   renderTree();
 
   const contexts = Object.keys(scene.tree || {});
@@ -237,6 +284,7 @@ function applyPrimaryScene(scene) {
       : firstNode.path;
     selectNode(state.nodeMap.has(firstChildPath) ? firstChildPath : firstNode.path, {
       keepNetwork: true,
+      autoFit: true,
     });
   } else {
     state.currentNetworkPath = contexts[0] ? `/${contexts[0]}` : "/obj";
@@ -320,7 +368,7 @@ function renderTreeNodes(nodes, depth, query) {
   return out;
 }
 
-function selectNode(path, { keepNetwork = false } = {}) {
+function selectNode(path, { keepNetwork = false, autoFit = null } = {}) {
   state.selectedNodePath = path;
   state.inspectorTab = "parms";
   if (!keepNetwork) {
@@ -330,11 +378,11 @@ function selectNode(path, { keepNetwork = false } = {}) {
     }
   }
   renderTree();
-  renderGraph();
+  renderGraph({ autoFit: autoFit !== null ? autoFit : !keepNetwork });
   renderInspector();
 }
 
-// Houdini Network View
+// Network View
 function getNodesInNetwork(networkPath) {
   if (!state.scene) return [];
   const norm = networkPath.replace(/\/+$/, "");
@@ -359,15 +407,15 @@ function renderGraph({ autoFit = true } = {}) {
   const nodes = getNodesInNetwork(state.currentNetworkPath);
   if (!nodes.length) {
     els.graphViewport.innerHTML = "";
+    state.lastLayout = new Map();
     els.graphEmpty.classList.remove("hidden");
     return;
   }
   els.graphEmpty.classList.add("hidden");
 
-  // Authentic Houdini horizontal node tile with label to the right
-  const TILE_W = 92;
+  const TILE_W = 96;
   const TILE_H = 28;
-  const SCALE_X = 115;
+  const SCALE_X = 118;
   const SCALE_Y = 92;
 
   const layout = new Map();
@@ -379,31 +427,47 @@ function renderGraph({ autoFit = true } = {}) {
       gx = pos[0] * SCALE_X;
       gy = -pos[1] * SCALE_Y;
     } else {
-      gx = (fallbackIdx % 3) * (TILE_W + 110);
+      gx = (fallbackIdx % 3) * (TILE_W + 115);
       gy = Math.floor(fallbackIdx / 3) * (TILE_H + 64);
       fallbackIdx++;
     }
-    layout.set(node.path, { x: gx, y: gy, node });
+    layout.set(node.path, { x: gx, y: gy, node, w: TILE_W, h: TILE_H });
   }
+  state.lastLayout = layout;
 
   const edges = (state.scene.connections || []).filter(
     (c) => layout.has(c.source_path) && layout.has(c.destination_path)
   );
 
+  // Group incoming edges per destination node so multi-input wires spread across the top edge
+  const incomingByDst = new Map();
+  for (const e of edges) {
+    const list = incomingByDst.get(e.destination_path) || [];
+    list.push(e);
+    incomingByDst.set(e.destination_path, list);
+  }
+
   const edgeSvg = edges
     .map((e) => {
       const src = layout.get(e.source_path);
       const dst = layout.get(e.destination_path);
+      const dstEdges = incomingByDst.get(e.destination_path) || [e];
+      const idx = Math.max(0, dstEdges.indexOf(e));
+      const count = dstEdges.length;
+
       const x1 = src.x + TILE_W / 2;
       const y1 = src.y + TILE_H + 4;
-      const x2 = dst.x + TILE_W / 2;
+      const spreadX =
+        count > 1
+          ? dst.x + 20 + ((TILE_W - 40) * idx) / (count - 1)
+          : dst.x + TILE_W / 2;
       const y2 = dst.y - 4;
       const midY = (y1 + y2) / 2;
       const hi =
         e.source_path === state.selectedNodePath || e.destination_path === state.selectedNodePath
           ? "highlighted"
           : "";
-      return `<path class="hou-wire ${hi}" d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" />`;
+      return `<path class="hou-wire ${hi}" d="M ${x1} ${y1} C ${x1} ${midY}, ${spreadX} ${midY}, ${spreadX} ${y2}" />`;
     })
     .join("");
 
@@ -412,48 +476,57 @@ function renderGraph({ autoFit = true } = {}) {
       const { x, y } = layout.get(node.path);
       const sel = node.path === state.selectedNodePath ? "selected" : "";
       const flags = node.definition?.flags || {};
-      const fill = houdiniNodeFill(node.node_type);
+      const style = houdiniNodeStyle(node.node_type);
       const hasChildren = (node.children || []).length > 0;
       const subLabel = hasChildren
         ? `${node.node_type || "net"} · ${node.children.length}`
         : node.node_type || "";
 
-      // Left flag caps (Bypass yellow, Lock red, Template pink)
-      const leftBypass = flags.bypass
-        ? `<rect x="1" y="1" width="12" height="${TILE_H - 2}" rx="2" fill="#e5b82e" />`
-        : `<rect x="1" y="1" width="12" height="${TILE_H - 2}" rx="2" fill="rgba(0,0,0,0.22)" />`;
-      const leftTemplate = flags.template
-        ? `<rect x="14" y="1" width="9" height="${TILE_H - 2}" fill="#d96bb2" />`
-        : "";
-      const leftLock = flags.locked || flags.hard_locked
-        ? `<rect x="14" y="1" width="9" height="${TILE_H - 2}" fill="#d9534f" />`
-        : "";
+      const rx = style.shape === "pill" ? 14 : 3;
+      const incoming = incomingByDst.get(node.path) || [];
 
-      // Right Display/Render flag cap (Houdini signature bright blue)
+      // Houdini wide multi-input bar on merge / multi-input nodes
+      let topPortsSvg = "";
+      if (style.shape === "merge" || incoming.length > 1) {
+        topPortsSvg = `<rect x="16" y="-6" width="${TILE_W - 32}" height="5" rx="2.5" class="hou-node-port" />`;
+      } else {
+        topPortsSvg = `<circle class="hou-node-port" cx="${TILE_W / 2}" cy="-4" r="3" />`;
+      }
+
+      const leftBypass = flags.bypass
+        ? `<rect x="1" y="1" width="13" height="${TILE_H - 2}" rx="2" fill="#e5b82e" />`
+        : `<rect x="1" y="1" width="13" height="${TILE_H - 2}" rx="2" fill="rgba(0,0,0,0.22)" />`;
+      const leftExtra = flags.locked || flags.hard_locked
+        ? `<rect x="15" y="1" width="8" height="${TILE_H - 2}" fill="#d9534f" />`
+        : flags.template
+          ? `<rect x="15" y="1" width="8" height="${TILE_H - 2}" fill="#d96bb2" />`
+          : "";
+
       const rightDisplay = flags.display
         ? `<rect x="${TILE_W - 15}" y="1" width="14" height="${TILE_H - 2}" rx="2" fill="#3399ff" />`
         : flags.render
           ? `<rect x="${TILE_W - 15}" y="1" width="14" height="${TILE_H - 2}" rx="2" fill="#9b6fd8" />`
           : `<rect x="${TILE_W - 15}" y="1" width="14" height="${TILE_H - 2}" rx="2" fill="rgba(0,0,0,0.22)" />`;
 
-      // Subtle inner highlight bar
-      const topGloss = `<line x1="3" y1="2" x2="${TILE_W - 3}" y2="2" stroke="rgba(255,255,255,0.16)" stroke-width="1" />`;
+      const containerFrame =
+        style.shape === "container"
+          ? `<rect x="3" y="3" width="${TILE_W - 6}" height="${TILE_H - 6}" rx="2" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1" />`
+          : "";
 
-      // Selection halo
       const selRing = sel
-        ? `<rect class="hou-node-ring" x="-2.5" y="-2.5" width="${TILE_W + 5}" height="${TILE_H + 5}" />`
+        ? `<rect class="hou-node-ring" x="-2.5" y="-2.5" width="${TILE_W + 5}" height="${TILE_H + 5}" rx="${rx + 1}" />`
         : "";
 
       return `
         <g class="hou-node ${sel}" data-node-path="${escapeHtml(node.path)}" transform="translate(${x}, ${y})">
-          <circle class="hou-node-port" cx="${TILE_W / 2}" cy="-4" r="3" />
+          ${topPortsSvg}
           <circle class="hou-node-port" cx="${TILE_W / 2}" cy="${TILE_H + 4}" r="3" />
-          <rect class="hou-node-tile" width="${TILE_W}" height="${TILE_H}" fill="${fill}" />
+          <rect class="hou-node-tile" width="${TILE_W}" height="${TILE_H}" rx="${rx}" fill="${style.fill}" />
           ${leftBypass}
-          ${leftTemplate}
-          ${leftLock}
+          ${leftExtra}
           ${rightDisplay}
-          ${topGloss}
+          ${containerFrame}
+          <text x="${TILE_W / 2}" y="17.5" class="hou-node-glyph">${escapeHtml(style.glyph)}</text>
           ${selRing}
           <text x="${TILE_W + 10}" y="13" class="hou-node-label">${escapeHtml(node.name)}</text>
           ${subLabel ? `<text x="${TILE_W + 10}" y="25" class="hou-node-sub">${escapeHtml(subLabel)}</text>` : ""}
@@ -480,7 +553,7 @@ function fitGraphToView(layout, nodeW, nodeH) {
   const rect = els.graphCanvasWrap.getBoundingClientRect();
   const w = Math.max(rect.width, 320);
   const h = Math.max(rect.height, 240);
-  const pad = 56;
+  const pad = 54;
   const cw = Math.max(maxX - minX, 1);
   const ch = Math.max(maxY - minY, 1);
   const scale = Math.min(1.25, Math.max(0.4, Math.min((w - pad * 2) / cw, (h - pad * 2) / ch)));
@@ -492,12 +565,88 @@ function fitGraphToView(layout, nodeW, nodeH) {
   applyGraphTransform();
 }
 
+function frameSelectedNode() {
+  const item = state.lastLayout.get(state.selectedNodePath);
+  if (!item) return;
+  const rect = els.graphCanvasWrap.getBoundingClientRect();
+  const scale = Math.max(state.graphTransform.scale, 1.05);
+  state.graphTransform = {
+    x: rect.width / 2 - (item.x + item.w / 2) * scale,
+    y: rect.height / 2 - (item.y + item.h / 2) * scale,
+    scale,
+  };
+  applyGraphTransform();
+}
+
 function applyGraphTransform() {
   const { x, y, scale } = state.graphTransform;
   els.graphViewport.setAttribute("transform", `translate(${x}, ${y}) scale(${scale})`);
 }
 
-// Authentic Houdini Parameter Pane (Right-aligned labels + recessed fields + tuple boxes + folder tabs)
+function zoomAroundPoint(clientX, clientY, factor) {
+  const rect = els.graphCanvasWrap.getBoundingClientRect();
+  const mx = clientX - rect.left;
+  const my = clientY - rect.top;
+  const prev = state.graphTransform.scale;
+  const next = Math.min(2.6, Math.max(0.25, prev * factor));
+  const ratio = next / prev;
+  state.graphTransform.x = mx - (mx - state.graphTransform.x) * ratio;
+  state.graphTransform.y = my - (my - state.graphTransform.y) * ratio;
+  state.graphTransform.scale = next;
+  applyGraphTransform();
+}
+
+function showNodeInfoPopover(nodePath) {
+  const node = state.nodeMap.get(nodePath);
+  if (!node) return;
+  const inputs = (state.scene.connections || []).filter((c) => c.destination_path === node.path);
+  const outputs = (state.scene.connections || []).filter((c) => c.source_path === node.path);
+  const binBytes = Object.values(node.binary_records || {}).reduce((acc, b) => acc + (b.size || 0), 0);
+
+  els.nodeInfoPopover.innerHTML = `
+    <div class="nip-head">
+      <span>${escapeHtml(node.name)} (${escapeHtml(node.node_type || "node")})</span>
+      <button type="button" class="nip-close" id="btn-close-nip" title="Close">×</button>
+    </div>
+    <div class="nip-row"><span>Path</span><strong>${escapeHtml(node.path)}</strong></div>
+    <div class="nip-row"><span>Inputs</span><strong>${inputs.length ? inputs.map((c) => c.source_path.split("/").pop()).join(", ") : "None"}</strong></div>
+    <div class="nip-row"><span>Outputs</span><strong>${outputs.length ? outputs.map((c) => c.destination_path.split("/").pop()).join(", ") : "None"}</strong></div>
+    <div class="nip-row"><span>Parameters</span><strong>${Object.keys(node.parms || {}).length}</strong></div>
+    <div class="nip-row"><span>Channels</span><strong>${Object.keys(node.channels || {}).length}</strong></div>
+    <div class="nip-row"><span>Children</span><strong>${(node.children || []).length}</strong></div>
+    <div class="nip-row"><span>Binary Data</span><strong>${binBytes ? formatBytes(binBytes) : "None"}</strong></div>
+  `;
+  els.nodeInfoPopover.classList.remove("hidden");
+  document.getElementById("btn-close-nip").addEventListener("click", () => {
+    els.nodeInfoPopover.classList.add("hidden");
+  });
+}
+
+// Inline SVG keyframe sparkline for channel-driven parameters
+function renderChannelSparkline(links) {
+  const vals = [];
+  for (const l of links) {
+    for (const seg of l.channel?.segments || []) {
+      for (const v of seg.values || []) {
+        if (typeof v === "number" && Number.isFinite(v)) vals.push(v);
+      }
+    }
+  }
+  if (vals.length < 2) return "";
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = max - min || 1;
+  const pts = vals
+    .map((v, i) => {
+      const px = (i / (vals.length - 1)) * 196 + 2;
+      const py = 20 - ((v - min) / span) * 16;
+      return `${px.toFixed(1)},${py.toFixed(1)}`;
+    })
+    .join(" ");
+  return `<svg class="sparkline-svg" viewBox="0 0 200 24" preserveAspectRatio="none"><polyline fill="none" stroke="#86e2a9" stroke-width="1.5" points="${pts}" /></svg>`;
+}
+
+// Parameter Pane
 function renderInspector() {
   const node = state.nodeMap.get(state.selectedNodePath);
   if (!node) {
@@ -568,22 +717,44 @@ function renderInspector() {
             const exprs = links
               .flatMap((l) => (l.channel?.segments || []).map((seg) => seg.expression).filter(Boolean))
               .filter((v, i, arr) => arr.indexOf(v) === i);
+            const showRaw = state.parmShowRaw.has(`${node.path}:${name}`);
 
             let fieldHtml = "";
-            if (Array.isArray(parm.value) && parm.value.length > 0 && parm.value.length <= 4) {
+            const isBoolToggle =
+              !parm.is_driven &&
+              (parm.value === "on" ||
+                parm.value === "off" ||
+                typeof parm.value === "boolean");
+
+            if (isBoolToggle) {
+              const checked = parm.value === "on" || parm.value === true;
+              fieldHtml = `
+                <div class="hou-checkbox-wrap">
+                  <span class="hou-checkbox ${checked ? "checked" : ""}">${checked ? "✓" : ""}</span>
+                  <span class="hou-checkbox-text">${checked ? "on" : "off"}</span>
+                </div>
+              `;
+            } else if (parm.is_driven && exprs.length && !showRaw) {
+              fieldHtml = `<div class="parm-box" data-toggle-parm="${escapeHtml(name)}" title="Click to toggle expression / channel ref">${escapeHtml(exprs.join(" | "))}</div>`;
+            } else if (Array.isArray(parm.value) && parm.value.length > 0 && parm.value.length <= 4) {
               fieldHtml = `<div class="parm-tuple" style="grid-template-columns: repeat(${parm.value.length}, minmax(0, 1fr))">${parm.value
-                .map((v) => `<div class="parm-box">${escapeHtml(formatScalar(v))}</div>`)
+                .map(
+                  (v) =>
+                    `<div class="parm-box" ${parm.is_driven ? `data-toggle-parm="${escapeHtml(name)}" title="Click to toggle expression"` : ""}>${escapeHtml(formatScalar(v))}</div>`
+                )
                 .join("")}</div>`;
             } else {
-              fieldHtml = `<div class="parm-box">${escapeHtml(formatParmValue(parm.value))}</div>`;
+              fieldHtml = `<div class="parm-box" ${parm.is_driven ? `data-toggle-parm="${escapeHtml(name)}" title="Click to toggle expression"` : ""}>${escapeHtml(formatParmValue(parm.value))}</div>`;
             }
+
+            const sparkHtml = parm.is_driven ? renderChannelSparkline(links) : "";
 
             return `
               <div class="parm-item ${parm.is_driven ? "driven" : ""}">
-                <div class="parm-label" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
+                <div class="parm-label" ${parm.is_driven ? `data-toggle-parm="${escapeHtml(name)}" title="Click to toggle expression / value"` : `title="${escapeHtml(name)}"`}>${escapeHtml(name)}</div>
                 <div class="parm-fields">
                   ${fieldHtml}
-                  ${exprs.length ? `<div class="parm-expr-line">${escapeHtml(exprs.join(" | "))}</div>` : ""}
+                  ${sparkHtml}
                 </div>
               </div>
             `;
@@ -591,15 +762,30 @@ function renderInspector() {
           .join("")}</div>`
       : `<div class="empty-msg">No parameters${query ? " match filter" : " on this node"}.</div>`;
   } else if (state.inspectorTab === "spare") {
-    bodyHtml = `<div class="parm-form">${(node.spareparm_templates || [])
+    // Group spare parm templates by folder_label
+    const grouped = new Map();
+    for (const t of node.spareparm_templates || []) {
+      const folder = t.folder_label || "Root";
+      const list = grouped.get(folder) || [];
+      list.push(t);
+      grouped.set(folder, list);
+    }
+    bodyHtml = `<div class="parm-form">${[...grouped.entries()]
       .map(
-        (t) => `
-        <div class="parm-item">
-          <div class="parm-label" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
-          <div class="parm-fields">
-            <div class="parm-box">${escapeHtml(t.type_name || "baseparm")}${t.label ? ` · "${escapeHtml(t.label)}"` : ""}</div>
+        ([folder, items]) => `
+        <div class="parm-group-title">${escapeHtml(folder)}</div>
+        ${items
+          .map(
+            (t) => `
+          <div class="parm-item">
+            <div class="parm-label" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
+            <div class="parm-fields">
+              <div class="parm-box">${escapeHtml(t.type_name || "baseparm")}${t.label ? ` · "${escapeHtml(t.label)}"` : ""}</div>
+            </div>
           </div>
-        </div>
+        `
+          )
+          .join("")}
       `
       )
       .join("")}</div>`;
@@ -634,14 +820,17 @@ function renderInspector() {
 
   const diveBtn =
     node.children && node.children.length > 0
-      ? `<button type="button" class="hou-btn-sm" id="btn-dive-node" style="margin-top:8px">Dive inside (${node.children.length} children) ▸</button>`
+      ? `<button type="button" class="hou-btn-sm" id="btn-dive-node" style="margin-top:8px">Dive inside (${node.children.length}) ▸</button>`
       : "";
 
   els.nodeInspector.innerHTML = `
     <div class="parm-node-header">
       <div class="parm-node-top">
         <span class="parm-node-name">${escapeHtml(node.path)}</span>
-        ${node.node_type ? `<span class="parm-node-type">${escapeHtml(node.node_type)}</span>` : ""}
+        <div class="parm-node-actions">
+          ${node.node_type ? `<span class="parm-node-type">${escapeHtml(node.node_type)}</span>` : ""}
+          <button type="button" class="hou-btn-sm" id="btn-node-info" title="Node Info (MMB)">i</button>
+        </div>
       </div>
       ${flagPills ? `<div class="parm-node-flags">${flagPills}</div>` : ""}
       ${diveBtn}
@@ -657,9 +846,13 @@ function renderInspector() {
       renderGraph();
     });
   }
+  const infoEl = document.getElementById("btn-node-info");
+  if (infoEl) {
+    infoEl.addEventListener("click", () => showNodeInfoPopover(node.path));
+  }
 }
 
-// Channels Tab
+// Channels / Takes / Records / Diff
 function renderChannels() {
   if (!state.scene) return;
   const query = els.channelSearch.value.trim().toLowerCase();
@@ -722,7 +915,6 @@ function renderChannels() {
   `;
 }
 
-// Takes Tab
 function renderTakes() {
   if (!state.scene) return;
   const takes = state.scene.takes || [];
@@ -764,7 +956,6 @@ function renderTakes() {
     .join("");
 }
 
-// CPIO Records Tab
 function renderRecordsTable() {
   if (!state.scene) return;
   const query = els.recordSearch.value.trim().toLowerCase();
@@ -823,7 +1014,6 @@ async function openRecordPayload(recordName) {
   }
 }
 
-// Diff Tab
 async function runDiff() {
   try {
     const diff = await callWorker("diffScenes", { leftSlot: "primary", rightSlot: "compare" });
@@ -925,7 +1115,7 @@ function renderDiff() {
 }
 
 function switchTab(tabName) {
-  document.querySelectorAll(".pane-tab").forEach((btn) => {
+  document.querySelectorAll(".center-tab-bar .hou-tab").forEach((btn) => {
     const active = btn.dataset.tab === tabName;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
@@ -936,7 +1126,109 @@ function switchTab(tabName) {
   if (tabName === "scene" && state.scene) renderGraph({ autoFit: false });
 }
 
+// Quick Find (Ctrl+F)
+function openQuickFind() {
+  if (!state.scene) return;
+  switchTab("scene");
+  els.quickFind.classList.remove("hidden");
+  els.quickFindInput.value = "";
+  renderQuickFindResults("");
+  els.quickFindInput.focus();
+}
+
+function closeQuickFind() {
+  els.quickFind.classList.add("hidden");
+}
+
+function renderQuickFindResults(query) {
+  const q = query.trim().toLowerCase();
+  const matches = (state.scene?.nodes || [])
+    .filter(
+      (n) =>
+        !q ||
+        n.path.toLowerCase().includes(q) ||
+        (n.node_type || "").toLowerCase().includes(q)
+    )
+    .slice(0, 14);
+  els.quickFindResults.innerHTML = matches.length
+    ? matches
+        .map(
+          (n, idx) => `
+        <button type="button" class="qf-item ${idx === 0 ? "active" : ""}" data-qf-path="${escapeHtml(n.path)}">
+          <span>${escapeHtml(n.path)}</span>
+          <span style="color:var(--hou-text-muted)">${escapeHtml(n.node_type || "")}</span>
+        </button>
+      `
+        )
+        .join("")
+    : `<div class="empty-msg" style="padding:8px">No matching nodes.</div>`;
+}
+
+// Draggable Splitters
+function initSplitters() {
+  const root = document.documentElement;
+  let activeSplitter = null;
+
+  function startDrag(which, el) {
+    activeSplitter = { which, el };
+    el.classList.add("active");
+    document.body.style.cursor = "col-resize";
+  }
+
+  document.getElementById("splitter-left").addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    startDrag("left", e.currentTarget);
+  });
+  document.getElementById("splitter-right").addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    startDrag("right", e.currentTarget);
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!activeSplitter) return;
+    if (activeSplitter.which === "left") {
+      const w = Math.min(440, Math.max(170, e.clientX - 4));
+      root.style.setProperty("--tree-w", `${w}px`);
+    } else {
+      const w = Math.min(580, Math.max(260, window.innerWidth - e.clientX - 4));
+      root.style.setProperty("--parms-w", `${w}px`);
+    }
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!activeSplitter) return;
+    activeSplitter.el.classList.remove("active");
+    activeSplitter = null;
+    document.body.style.cursor = "";
+  });
+}
+
+function goUpNetwork() {
+  const parts = state.currentNetworkPath.split("/").filter(Boolean);
+  if (parts.length <= 1) return;
+  const parent = "/" + parts.slice(0, -1).join("/");
+  state.currentNetworkPath = parent;
+  renderGraph();
+}
+
+function walkWire(direction) {
+  if (!state.scene || !state.selectedNodePath) return;
+  const conns = state.scene.connections || [];
+  const edge =
+    direction === "up"
+      ? conns.find((c) => c.destination_path === state.selectedNodePath)
+      : conns.find((c) => c.source_path === state.selectedNodePath);
+  if (!edge) return;
+  const nextPath = direction === "up" ? edge.source_path : edge.destination_path;
+  if (state.nodeMap.has(nextPath)) {
+    selectNode(nextPath, { keepNetwork: true });
+    frameSelectedNode();
+  }
+}
+
 function bindEvents() {
+  initSplitters();
+
   els.btnOpenFile.addEventListener("click", () => els.fileInput.click());
   els.fileInput.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
@@ -977,7 +1269,7 @@ function bindEvents() {
     showToast("Exported JSON");
   });
 
-  document.querySelectorAll(".pane-tab").forEach((btn) => {
+  document.querySelectorAll(".center-tab-bar .hou-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
@@ -1002,6 +1294,14 @@ function bindEvents() {
     if (tabBtn) {
       state.inspectorTab = tabBtn.dataset.inspTab;
       renderInspector();
+      return;
+    }
+    const toggleParm = e.target.closest("[data-toggle-parm]");
+    if (toggleParm && state.selectedNodePath) {
+      const key = `${state.selectedNodePath}:${toggleParm.dataset.toggleParm}`;
+      if (state.parmShowRaw.has(key)) state.parmShowRaw.delete(key);
+      else state.parmShowRaw.add(key);
+      renderInspector();
     }
   });
 
@@ -1010,6 +1310,20 @@ function bindEvents() {
   els.channelSearch.addEventListener("input", renderChannels);
   els.recordSearch.addEventListener("input", renderRecordsTable);
   els.recordClassFilter.addEventListener("change", renderRecordsTable);
+
+  // Network toolbar
+  document.getElementById("btn-net-up").addEventListener("click", goUpNetwork);
+  document.getElementById("btn-quick-find").addEventListener("click", openQuickFind);
+  document.getElementById("btn-zoom-fit").addEventListener("click", () => renderGraph({ autoFit: true }));
+  document.getElementById("btn-zoom-sel").addEventListener("click", frameSelectedNode);
+  document.getElementById("btn-zoom-in").addEventListener("click", () => {
+    const r = els.graphCanvasWrap.getBoundingClientRect();
+    zoomAroundPoint(r.left + r.width / 2, r.top + r.height / 2, 1.2);
+  });
+  document.getElementById("btn-zoom-out").addEventListener("click", () => {
+    const r = els.graphCanvasWrap.getBoundingClientRect();
+    zoomAroundPoint(r.left + r.width / 2, r.top + r.height / 2, 0.83);
+  });
 
   els.graphBreadcrumbs.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-network]");
@@ -1024,6 +1338,16 @@ function bindEvents() {
     if (g) selectNode(g.dataset.nodePath, { keepNetwork: true });
   });
 
+  // Middle-click on node opens Houdini-style Node Info popover
+  els.graphViewport.addEventListener("auxclick", (e) => {
+    if (e.button !== 1) return;
+    const g = e.target.closest(".hou-node");
+    if (g) {
+      e.preventDefault();
+      showNodeInfoPopover(g.dataset.nodePath);
+    }
+  });
+
   els.graphViewport.addEventListener("dblclick", (e) => {
     const g = e.target.closest(".hou-node");
     if (!g) return;
@@ -1034,14 +1358,23 @@ function bindEvents() {
     }
   });
 
+  // Pan with left-drag on empty canvas OR middle-drag anywhere
   els.graphCanvasWrap.addEventListener("mousedown", (e) => {
-    if (e.target.closest(".hou-node")) return;
-    state.isDraggingGraph = true;
-    state.dragStart = {
-      x: e.clientX - state.graphTransform.x,
-      y: e.clientY - state.graphTransform.y,
-    };
-    els.graphCanvasWrap.classList.add("dragging");
+    const onNode = Boolean(e.target.closest(".hou-node"));
+    if (e.button === 1 && onNode) {
+      e.preventDefault();
+      showNodeInfoPopover(e.target.closest(".hou-node").dataset.nodePath);
+      return;
+    }
+    if (e.button === 1 || (e.button === 0 && !onNode)) {
+      if (e.button === 1) e.preventDefault();
+      state.isDraggingGraph = true;
+      state.dragStart = {
+        x: e.clientX - state.graphTransform.x,
+        y: e.clientY - state.graphTransform.y,
+      };
+      els.graphCanvasWrap.classList.add("dragging");
+    }
   });
 
   window.addEventListener("mousemove", (e) => {
@@ -1056,26 +1389,76 @@ function bindEvents() {
     els.graphCanvasWrap.classList.remove("dragging");
   });
 
+  // Cursor-centered wheel zoom
   els.graphCanvasWrap.addEventListener(
     "wheel",
     (e) => {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      state.graphTransform.scale = Math.min(2.5, Math.max(0.25, state.graphTransform.scale * factor));
-      applyGraphTransform();
+      zoomAroundPoint(e.clientX, e.clientY, e.deltaY < 0 ? 1.12 : 0.89);
     },
     { passive: false }
   );
 
-  document.getElementById("btn-zoom-in").addEventListener("click", () => {
-    state.graphTransform.scale = Math.min(2.5, state.graphTransform.scale * 1.18);
-    applyGraphTransform();
+  // Quick Find events
+  els.quickFindInput.addEventListener("input", () => renderQuickFindResults(els.quickFindInput.value));
+  els.quickFindInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeQuickFind();
+    } else if (e.key === "Enter") {
+      const first = els.quickFindResults.querySelector(".qf-item");
+      if (first) {
+        selectNode(first.dataset.qfPath);
+        frameSelectedNode();
+        closeQuickFind();
+      }
+    }
   });
-  document.getElementById("btn-zoom-out").addEventListener("click", () => {
-    state.graphTransform.scale = Math.max(0.25, state.graphTransform.scale * 0.84);
-    applyGraphTransform();
+  els.quickFindResults.addEventListener("click", (e) => {
+    const item = e.target.closest(".qf-item");
+    if (!item) return;
+    selectNode(item.dataset.qfPath);
+    frameSelectedNode();
+    closeQuickFind();
   });
-  document.getElementById("btn-zoom-fit").addEventListener("click", () => renderGraph({ autoFit: true }));
+
+  // Houdini Keyboard Shortcuts
+  window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      openQuickFind();
+      return;
+    }
+    if (e.key === "Escape") {
+      closeQuickFind();
+      els.nodeInfoPopover.classList.add("hidden");
+      return;
+    }
+    if (isTyping) return;
+
+    const k = e.key.toLowerCase();
+    if (k === "h") {
+      renderGraph({ autoFit: true });
+    } else if (k === "g") {
+      frameSelectedNode();
+    } else if (k === "u") {
+      goUpNetwork();
+    } else if (k === "i" || e.key === "Enter") {
+      const node = state.nodeMap.get(state.selectedNodePath);
+      if (node && node.children && node.children.length > 0) {
+        state.currentNetworkPath = node.path;
+        renderGraph();
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      walkWire("up");
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      walkWire("down");
+    }
+  });
 
   els.channelsContent.addEventListener("click", (e) => {
     const row = e.target.closest("[data-jump-node]");
